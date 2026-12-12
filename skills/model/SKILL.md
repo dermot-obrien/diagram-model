@@ -1,10 +1,11 @@
 ---
 name: model
-description: Treat a diagram and a document as two views of one model of boxes and lines. Extract a model from Markdown tables, draw.io, JSON or YAML; emit it to any of those; validate one representation against another to catch a re-pointed arrow or an undrawn row; and render draw.io layers to SVG, PNG or PDF. Use when asked to generate a diagram from a table, check a diagram matches its document, export a diagram, list a diagram's layers, convert a model between formats, or trace which patterns a composite pattern's scenarios run.
+description: Treat a diagram and a document as two views of one model of boxes and lines. Extract a model from Markdown tables, draw.io, JSON or YAML; emit it to any of those; validate one representation against another to catch a re-pointed arrow or an undrawn row; overlay a controls-and-guardrails table on the diagram as badges, catalogued or local; and render draw.io layers to SVG, PNG or PDF. Use when asked to generate a diagram from a table, check a diagram matches its document, export a diagram, list a diagram's layers, convert a model between formats, show which controls apply where on a diagram, or trace which patterns a composite pattern's scenarios run.
 license: CC-BY-4.0 AND Apache-2.0. Content under CC BY 4.0, code under Apache-2.0; see LICENSE and NOTICE.
+last_modified: 2026-12-06
 compatibility: Python 3.9 or newer; Python 3.11 or newer to read a binding file. Rendering needs draw.io desktop installed (the installed build, not the portable exe). Reading YAML needs PyYAML; writing YAML needs nothing.
 metadata:
-  version: "0.9.2"
+  version: "0.12.0"
   homepage: https://github.com/dermot-obrien/diagram-model
   x-skill-requires: ""
   x-derived-from: "https://github.com/dermot-obrien/ai-assisted-work/tree/ac5c7ecfc3f7872737b5760906350efaa4441470/skills/model"
@@ -38,10 +39,13 @@ python bin/model.py validate <file>  [--against OTHER] [--json] [--fail-on error
 python bin/model.py composition <doc> [--json]
 python bin/model.py sync <doc> <drawio> [--prune] [--dry-run] [--adopt] [--json]
 python bin/model.py rename  <doc> OLD NEW [--drawio FILE] [--dry-run]
+python bin/model.py restyle <doc> <drawio> [--force] [--dry-run]
 python bin/model.py scan    <folder> [--recursive] [--json] [--fail-on error|warn|never]
 python bin/model.py render  <drawio> --out FILE [--format svg|png|pdf|jpg] [--layer NAME ...] [--theme light|dark|auto] [--no-regions] [--transparent] [--scale N] [--width PX] [--drawio-bin PATH] [--timeout S]
 python bin/model.py layers  <drawio> [--json]
 python bin/model.py animate <doc>    [--out FILE] [--image PNG|SVG] [--render auto|always|never] [--accent #RRGGBB] [--interval S] [--force]
+python bin/model.py controls-view <doc> [--out FILE] [--image PNG|SVG] [--render auto|always|never] [--force] [--panel]
+python bin/model.py risks-view    <doc> [--out FILE] [--image PNG|SVG] [--render auto|always|never] [--force] [--panel]
 python bin/model.py stamp   <image>  --diagram DRAWIO [--layer NAME ...] | --check
 python bin/model.py drawio           # where draw.io desktop is; exit 1 if it is not installed
 ```
@@ -63,17 +67,21 @@ model:
 
 `scan <folder>` finds every document that declares one, validates each against its diagram, and lists the views a publish step renders: `<stem>.svg` for the structure layer and `<stem>-s1.svg` onward for each scenario layer, so two models never write the same file. `validate <doc>` uses the declared diagram when `--against` is not given. Documents that declare nothing are listed as skipped, not guessed at.
 
+## Composite structure of a building block
+
+A document with `model.kind: composite-structure` draws one block's parts inside a boundary, with numbered port squares (filled dark when provided, white when required) and an optional Internal Connections subsection. Rules `composite_boundary`, `composite_part` and `composite_port`. Read [references/composite-structure.md](references/composite-structure.md).
+
 ## Local and catalogued identifiers
 
 A model can mix identifiers the catalogue knows with local ones for boxes it does not know yet. The binding says what a local id looks like: `local_pattern = '[0-9]{1,3}'` makes them plain numbers, `01 Gateway`, which is the usual choice; `local_prefix = "LOC-"` reserves a prefix instead. A local id must lead its table cell, so a number inside a name, as in `Office Suite 365`, is never read as one.
 
 | Identifier | Checked for | draw.io attribute |
 |---|---|---|
-| Local, `01` | Unique within the document; a row in the mapping table when mappings are kept | `local_attr`, default `local_id`. Its cell id is `local-01`, because draw.io's own cells `0` and `1` would otherwise collide with local nodes `0` and `1` |
+| Local, `01` | Unique within the document; a row in the mapping table, if the document keeps one | `local_attr`, default `local_id`. Its cell id is `local-01`, because draw.io's own cells `0` and `1` would otherwise collide with local nodes `0` and `1` |
 | Catalogued, `ABB-901` | Present in the declared catalogue | The `node_id_attrs` entry named for its prefix, so `SBB-911.1` goes in `sbb_id` |
 | Neither | Reported as `id_unmatched`, never dropped | none |
 
-Local ids are scoped to their document; `scan` reports them as `doc.md#01`. Each local node needs a row in a `## Catalogue Mapping` table saying what it realises, partly covers, or leaves as a gap:
+Local ids are scoped to their document; `scan` reports them as `doc.md#01`. The mapping is implicit: a catalogued id is its own mapping, and a local id is unmapped. A document may still say what a local node realises or partly covers in a `## Catalogue Mapping` table, which a composite pattern can use to join a local box to another pattern's catalogued one; every row it has is checked, and a repository that wants every local node mapped sets `mapping_missing` to `warn`:
 
 | Local ID | Maps To | Relationship |
 |---|---|---|
@@ -82,27 +90,19 @@ Local ids are scoped to their document; `scan` reports them as `doc.md#01`. Each
 
 The relationship is one of `realises`, `partial` or `gap`. A gap names no target, anything else names a catalogued one, and a local node that realises a block drawn beside it is flagged, because that is one concept drawn twice.
 
-When the catalogue gains the entry, `rename <doc> 01 ABB-910` promotes it: the identifier in the document, the attribute on the shape, the cell id and every reference to it, overlay assertions and labels. Front matter is never touched, and a plain-number id is replaced only where it leads a table cell, so the same number in prose or a date is left alone. The mapping row goes, because a catalogued node is its own mapping. It refuses to rename onto an id already in use.
+When the catalogue gains the entry, `rename <doc> 01 ABB-910` promotes it: the identifier in the document, the attribute on the shape, the cell id and every reference to it, overlay assertions and labels. Front matter is never touched, and a plain-number id is replaced only where it leads a table cell, so the same number in prose or a date is left alone. The mapping row goes, because a catalogued node is its own mapping. It refuses to rename onto an id already in use. The same command replaces one catalogued box with another, `rename <doc> ABB-024 SBB-024.1`, such as an abstract building block with the concrete one chosen to realise it; the box's ports, below, stay as they are.
+
+## Ports
+
+A connection may name a Provider Port and a Consumer Port (`source_port` and `target_port`). Squares show at least two digits (`P1` as `01`); extra shapes are marked `copy="1"`, and `sync` puts a shape left on the wrong layer back. Read [references/ports.md](references/ports.md).
 
 ## Abstraction, derived rather than declared
 
-How abstract a model is follows from its boxes, so `validate` reports it rather than asking anyone to maintain it: `index.md: 12 nodes, 12 edges, 2 scenarios; abstraction conceptual`, and `"abstraction"` in `--json`.
-
-| A box counts as | When |
-|---|---|
-| Conceptual | Its id is local, or its kind is `local` or `conceptual` |
-| Logical | It comes from a catalogue declared with `level = "logical"`, or its kind is `logical` |
-| Physical | It comes from a catalogue declared with `level = "physical"`, or its kind is `product` or `physical` |
-| Nothing | Its kind is `external` or `context`: outside the model's scope, shown for context |
-| Unknown | None of the above, for example a catalogue declared without a level |
-
-The model is then conceptual if every counted box is conceptual, logical if the boxes are logical with or without conceptual ones, physical if every box is physical, and mixed otherwise, including when any box is unknown. A kind comes from a table's `kind` column, when the binding maps one, and wins over the identifier. The levels are generic: they say nothing about what the model is for, which is why one model of boxes, lines and walkthroughs can serve as an architecture pattern at any scope, from one problem to a whole domain, with any mix of boxes in either.
+`validate` reports how abstract a model is from its boxes (conceptual, logical, physical or mixed) rather than from a field anyone maintains. Read [references/abstraction.md](references/abstraction.md).
 
 ## Bringing a hand-drawn diagram into a model
 
-`sync --adopt` tags shapes that carry no identifier but whose label names a row, instead of adding new shapes beside them. A match is exact after normalising case, whitespace and markup, against the whole label, its first line, or its leading bold run, so `<b>Q&A agent</b><br/>retrieve and synthesise` matches a row labelled `Q&A agent`. A connector between two identified shapes takes the id of the one row joining them, in either direction, and is then rewired to the document's direction. Two candidates for one row are reported as `ambig` and neither is tagged. Geometry, captions and formatting are kept: a label whose name line already matches its row is never rewritten.
-
-Run it with `--dry-run` first and read the adopt lines. Rows with no matching shape are added below the drawing as usual.
+`sync --adopt` tags unidentified shapes whose label names a row, instead of drawing new shapes beside them. Run it with `--dry-run` first. Read [references/adopt.md](references/adopt.md).
 
 ## The conventions that make it work
 
@@ -121,6 +121,8 @@ Overlay arrows point at the real structure shapes. That makes the overlay part o
 3. Open the result and arrange it. Generated layout is a mechanical grid: every box and arrow is present and correctly identified, but the routing will overlap and the labels will collide. Arranging it is the author's job.
 4. Re-run `validate <doc> --against <drawio>` after any edit to either side.
 
+A generated diagram labels catalogued boxes with their identifiers (`label_ids`), draws the house style, and adds a one-row `KEY` panel. `restyle` brings generated styles to `[style]` without moving anything. Read [references/house-style.md](references/house-style.md).
+
 ### Checking a diagram against its document
 
 ```bash
@@ -138,23 +140,15 @@ python bin/model.py render components.drawio --out scenario-1.svg --layer Struct
 
 Layers are addressed by name, not index, because indexes shift when someone reorders them. Prefer SVG. The draw.io CLI changes flags between releases, so the skill probes the installed build and passes only what it accepts; if rendering fails, check the draw.io version before suspecting anything else.
 
+Without draw.io desktop, `render` uses the browser engine in [references/render-browser.md](references/render-browser.md): draw.io's viewer in a headless Edge or Chrome through Playwright.
+
 An SVG is pinned to the light colour scheme on a white background by default. draw.io on its own writes colours that follow the viewer's system setting on a transparent background, so a diagram embedded in a document or a slide turns dark on a dark-mode machine while the page around it stays light. `--theme dark` pins the dark scheme, `--theme auto` keeps draw.io's behaviour, and `--transparent` keeps the background transparent.
 
 Every render also writes `<image>.render.json` beside the image: the source diagram relative to the image, a SHA-256 of it with line endings normalised, and the layers. A consumer, such as markdown-deck, compares the fingerprint with the diagram as it is now and reports the image as stale when they differ, naming the command that re-renders it. Commit the record with the image.
 
 ### Animating the scenarios
 
-```bash
-python bin/model.py animate index.md
-```
-
-Writes `scenarios.html` beside an `index.md`, or `<stem>-scenarios.html` beside any other document: one self-contained page that opens from disk in any browser, with no server. It steps through each scenario on the structure view: the step's number on the acting shape, an arrow drawn to the target, everything else dimmed, a zoom onto the two shapes, and the narrative with the interface's purpose and spare columns. Arrow keys step, space plays.
-
-The document supplies names, narratives and interface details; the diagram supplies geometry and each step's endpoints. The page draws its own arrows between the shapes' current positions, so after moving shapes, re-run it; there is nothing else to update. Positions inside groups and containers are resolved.
-
-The structure view it draws on is the one thing draw.io is needed for, and draw.io is optional. With `--render auto`, the default, it uses a current view beside the diagram, `<stem>.svg` or else `<stem>.png`, whose render record matches the diagram; only when there is none does it ask draw.io desktop to render one, and if draw.io is not installed it stops and says which file to export and stamp. `--render never` never calls draw.io, for a build machine without it; `--render always` renders regardless. Drawing on a committed view also makes the page identical from run to run, where a fresh render can differ by a pixel.
-
-It validates first and stops rather than guesses. A step with no narrative, an endpoint with no shape on the structure layer, a scenario in the document but not on the diagram or the reverse, or a rendered view whose proportions differ from the shapes' extent is an error that names every case. The last usually means an edge label or waypoint lies outside the shapes; a background rectangle enclosing the structure layer, used as a frame, fixes it.
+`animate` writes a self-contained page that steps through each scenario on the structure view. It uses a current rendered view when one matches, and draw.io only when it must. A view stamped before the diagram had a key still matches. Read [references/animate.md](references/animate.md).
 
 ### Composing patterns
 
@@ -165,6 +159,14 @@ A composite pattern's scenario steps run other patterns' flows, its participatin
 ### Linking boxes to their pages
 
 A box whose id the workspace declares can link to that item's page: `[model] link_site` and `link_target` (`new` or `same`), and `[[links]]` rules of `match`, optional `locate`, `href` (with `{id}`, `{site}`, `{located}`, `{rel}`) and optional `target`, tried in order. Local ids never link; a rule that matches but finds nothing is `link_unresolved`, a warning. The walkthrough gets a hotspot on each linked box and linked names, and `emit` and `sync` set draw.io's `link`. `doctor --doc <file>` shows what resolves. [references/links.md](references/links.md) has the detail.
+
+### Controls and guardrails overlay
+
+`controls-view` draws `[markdown.controls]` as badges on a Controls layer, catalogued or local. `sync` adds and removes badges and never moves one an author has placed. Read [references/controls.md](references/controls.md).
+
+### Risks overlay
+
+`risks-view` draws `[markdown.risks]` as red badges on a Risks layer and checks that controls mitigate them. Read [references/risks.md](references/risks.md).
 
 ### Working without draw.io desktop
 
@@ -193,13 +195,13 @@ Relative paths anchor to the directory holding the binding file, never to the wo
 
 With no binding file, identifiers go in the draw.io attributes `node_id` and `edge_id`. The [configuration reference](https://github.com/dermot-obrien/diagram-model/blob/main/docs/configuration.md) lists every key with its default.
 
-It declares the draw.io attribute names, the Markdown table contract as section and column names, optional catalogue files to check identifiers against, each with an optional `level` of `conceptual`, `logical` or `physical` for the derived abstraction, and a severity for each rule. `examples/model.toml` is a complete worked example. With no config at all, conventional headings such as `## Components` and `## Interfaces` work out of the box.
+It declares the draw.io attribute names, the Markdown table contract as section and column names, optional catalogue files to check identifiers against, each with an optional `level` of `conceptual`, `logical` or `physical` for the derived abstraction, and a severity for each rule. `examples/model.toml` is a complete worked example. With no config at all, conventional headings such as `## Components` and `## Connections` (or `## Interfaces`, its earlier name) work out of the box. A bound column may name alternatives, `edge = "Connection|Interface"`: a row is read by whichever it has, and `emit` writes the first. A table's `order`, such as `["id", "target", "source", "label"]`, sets the order `emit` writes its columns in, which is how a Connections table puts Consumer before Provider; reading matches columns by header, never by position.
 
 A declared catalogue that cannot be read is an error, not an absence. Skipping it silently would turn `not_in_catalogue` into a no-op exactly when the binding is wrong, which is the moment it most needs to speak up.
 
-Composing patterns adds `patterns_root`, `pattern_id` and `approved_statuses` to `[model]`, the `uses` scenario column, and the rules listed in references/composition.md; `[[links]]` and `link_site` and `link_target` are in references/links.md. `contract <file>... [--type NAME] [--near DIR]` checks a document or template has, for each entity, one of the sections the binding reads it from, with its table and columns, without looking at its rows: run it on a template before anyone writes from it. A repository's pattern types, `[suite.pattern.types.<name>]` with `label`, `idSeries` and `physical`, make `validate` check a document's boxes against its type (`pattern_type_physical`, `pattern_type_series`, `pattern_type_unknown`), and front matter `implements: [AP-004]` is checked for a document (`implements_missing`); docs/configuration.md has both.
+Composing patterns adds `patterns_root`, `pattern_id` and `approved_statuses` to `[model]`, the `uses` scenario column, and the rules listed in references/composition.md; `[[links]]` and `link_site` and `link_target` are in references/links.md; `[markdown.controls]`, a catalogue's `entity` and the `control_*` rules are in references/controls.md; `[markdown.risks]` and the `risk_*` rules are in references/risks.md. `contract <file>... [--type NAME] [--near DIR]` checks a document or template has, for each entity, one of the sections the binding reads it from, with its table and columns, without looking at its rows: run it on a template before anyone writes from it. A repository's pattern types, `[suite.pattern.types.<name>]` with `label`, `idSeries` and `physical`, make `validate` check a document's boxes against its type (`pattern_type_physical`, `pattern_type_series`, `pattern_type_unknown`), and front matter `implements: [AP-004]` is checked for a document (`implements_missing`); docs/configuration.md has both.
 
-The rules added for local identifiers are `id_unmatched`, `id_attr_mismatch`, `mapping_missing` (warn by default), `mapping_unknown_local`, `mapping_invalid`, `mapping_not_in_catalogue` and `mapping_duplicates_node` (warn).
+The rules added for local identifiers are `id_unmatched`, `id_attr_mismatch`, `mapping_missing` (off by default), `mapping_unknown_local`, `mapping_invalid`, `mapping_not_in_catalogue` and `mapping_duplicates_node` (warn).
 
 Every rule has a severity of `error`, `warn` or `off`. Set an unhelpful rule to `warn` rather than abandoning the tool: a rule that is right for a new diagram is often wrong as a hard failure across an existing estate.
 

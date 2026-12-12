@@ -17,6 +17,7 @@ on the id, an optional glob that finds the item on disk, and an href template.
 Placeholders in `href`:
 
     {id}        the identifier
+    {id_lower}  the identifier in lower case, for an anchor such as #c-009
     {site}      [model] link_site, "" when unset, without a trailing slash
     {located}   the first path `locate` matched, relative to the glob's fixed prefix (the
                 folders before its first wildcard), with forward slashes and no trailing
@@ -100,7 +101,8 @@ def resolve(cfg, ident, page_dir=None):
         why = (f"no path matches {glob_shown}" if rule.locate
                else "the rule has no locate glob to fill {located} or {rel}")
         return Link(id=ident, href=None, target=target, rule=rule, problem=why)
-    values = {"{id}": ident, "{site}": (cfg.link_site or "").rstrip("/")}
+    values = {"{id}": ident, "{id_lower}": ident.lower(),
+              "{site}": (cfg.link_site or "").rstrip("/")}
     if found:
         prefix = _prefix(cfg.resolve(rule.locate.replace("{id}", ident)))
         values["{located}"] = _located(found, prefix)

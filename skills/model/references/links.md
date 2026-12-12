@@ -21,6 +21,7 @@ target = "same"                                       # optional; wins over link
 | Placeholder | Is |
 |---|---|
 | `{id}` | The identifier |
+| `{id_lower}` | The identifier in lower case, for an anchor such as `#c-009` |
 | `{site}` | `[model] link_site`, empty when unset, without a trailing slash |
 | `{located}` | The first path `locate` matched, relative to the glob's fixed prefix (the folders before its first wildcard), with forward slashes and no trailing slash; a matched `index.md` is dropped, so its folder is named |
 | `{rel}` | The relative path from the generated page to the matched path, for a workspace that links files on disk |

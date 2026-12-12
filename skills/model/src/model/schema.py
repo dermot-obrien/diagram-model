@@ -38,6 +38,12 @@ class Edge:
     id: str = ""
     label: str = ""
     kind: str = ""
+    # The port at each end (UML composite structure): the interface of the source box and
+    # of the target box the line attaches to, such as `I3`. Empty when the line attaches to
+    # the box as a whole. A box keeps its port ids when its identifier changes, which is
+    # what lets an abstract box be replaced by a concrete one without rewiring.
+    source_port: str = ""
+    target_port: str = ""
     attrs: dict = field(default_factory=dict)
 
     @property
@@ -90,6 +96,22 @@ class Scenario:
 
 
 @dataclass
+class Control:
+    """A control or guardrail, and the boxes and lines it applies to.
+
+    Rendered as badges on one overlay layer: a badge on each box or line it applies to,
+    or one in the system-wide tray below the structure when it names none. Like a node,
+    its id is catalogued or local; a local id is scoped to its document.
+    """
+    id: str
+    name: str = ""
+    applies: list = field(default_factory=list)   # node or edge ids, in the order named
+    # For a control, the risks it mitigates; empty for a risk.
+    mitigates: list = field(default_factory=list)
+    attrs: dict = field(default_factory=dict)
+
+
+@dataclass
 class Model:
     name: str = ""
     version: str = ""
@@ -98,6 +120,9 @@ class Model:
     edges: list = field(default_factory=list)
     groups: list = field(default_factory=list)
     scenarios: list = field(default_factory=list)
+    controls: list = field(default_factory=list)
+    # Risks, the same shape as controls (Control objects), on a layer of their own.
+    risks: list = field(default_factory=list)
     attrs: dict = field(default_factory=dict)
 
     # ---------------------------------------------------------------- lookups
@@ -113,6 +138,15 @@ class Model:
 
     def scenario(self, key):
         return next((s for s in self.scenarios if s.key == key), None)
+
+    def control_pairs(self) -> set:
+        """(control id, applies-to id) for every badge the controls ask for; a control
+        that names nothing applies system-wide, as (id, "")."""
+        return {(c.id, a) for c in self.controls for a in (c.applies or [""])}
+
+    def overlay(self, kind: str) -> list:
+        """The controls or the risks, by overlay kind."""
+        return self.risks if kind == "risk" else self.controls
 
     # ------------------------------------------------------------ (de)serialise
 
@@ -142,6 +176,8 @@ class Model:
             sc = Scenario(**_only({k: v for k, v in s.items() if k != "steps"}, Scenario))
             sc.steps = [Step(**_only(st, Step)) for st in s.get("steps", [])]
             m.scenarios.append(sc)
+        m.controls = [Control(**_only(c, Control)) for c in d.get("controls", [])]
+        m.risks = [Control(**_only(c, Control)) for c in d.get("risks", [])]
         return m
 
     # --------------------------------------------------------------- reporting
@@ -155,6 +191,10 @@ class Model:
         if self.scenarios:
             steps = sum(len(s.steps) for s in self.scenarios)
             parts.append(f"{n(len(self.scenarios), 'scenario')} ({n(steps, 'step')})")
+        if self.controls:
+            parts.append(n(len(self.controls), "control"))
+        if self.risks:
+            parts.append(n(len(self.risks), "risk"))
         return ", ".join(parts)
 
 

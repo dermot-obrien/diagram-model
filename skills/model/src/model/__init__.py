@@ -7,14 +7,14 @@ validates one against another, and renders the diagram.
 
 Nothing here knows what the boxes mean. Domain vocabulary lives in the workspace's binding file.
 """
-__version__ = "0.9.2"
+__version__ = "0.12.0"
 
-from .schema import Model, Node, Edge, Group, Scenario, Step  # noqa: F401
-from . import config, drawio, markdown, serial, validate, render, sync, scan, animate, composition  # noqa: F401
+from .schema import Model, Node, Edge, Group, Scenario, Step, Control  # noqa: F401
+from . import config, drawio, markdown, serial, validate, render, sync, scan, animate, composition, controls  # noqa: F401
 
-__all__ = ["Model", "Node", "Edge", "Group", "Scenario", "Step",
+__all__ = ["Model", "Node", "Edge", "Group", "Scenario", "Step", "Control",
            "config", "drawio", "markdown", "serial", "validate", "render", "sync", "scan", "animate", "composition",
-           "load", "__version__"]
+           "controls", "load", "__version__"]
 
 
 def load(path, cfg=None):

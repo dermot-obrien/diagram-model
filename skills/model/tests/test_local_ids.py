@@ -248,7 +248,7 @@ class ValidateTests(Base):
             "| 01 | gap | gap |": [],
             "| 01 | | realises |": ["mapping_invalid"],
             "| 01 | ABB-901 | realises |": ["mapping_duplicates_node"],
-            "| 02 | ABB-909 | partial |": ["mapping_missing", "mapping_unknown_local"],
+            "| 02 | ABB-909 | partial |": ["mapping_unknown_local"],
         }
         row = "| 01 | ABB-909 RAG Pipeline | partial |"
         for new, want in cases.items():
@@ -256,6 +256,16 @@ class ValidateTests(Base):
                 self.write("index.md", DOC.replace(row, new))
                 m = markdown.read(self.doc, self.cfg)
                 self.assertEqual(self.rules(validate.mapping(m, self.cfg)), want)
+
+    def test_an_unmapped_local_node_is_reported_only_when_the_binding_asks(self):
+        # A local id is unmapped by definition, so a mapping row is optional; a binding
+        # that keeps mappings turns mapping_missing on.
+        self.write("index.md", DOC.replace("| 01 | ABB-909 RAG Pipeline | partial |",
+                                           "| 02 | ABB-909 | partial |"))
+        m = markdown.read(self.doc, self.cfg)
+        self.assertNotIn("mapping_missing", self.rules(validate.mapping(m, self.cfg)))
+        self.cfg.rules["mapping_missing"] = "warn"
+        self.assertIn("mapping_missing", self.rules(validate.mapping(m, self.cfg)))
 
 
 class DrawioTests(Base):

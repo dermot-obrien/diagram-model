@@ -42,6 +42,8 @@ BINDINGS_VERSION = "1.0"
 DEFAULT_RULES = {
     "node_missing_id": "error",       # a shape on the structure layer with no identifier
     "node_duplicate_id": "error",     # the same identifier twice, i.e. a copy-paste
+    "overlay_layer": "error",
+    "port_detached": "error",         # a box's port square dropped onto the layer by an editor         # a scenario step, badge or region on a layer not its own
     "node_id_mismatch": "warn",       # mxCell id differs from the identifier attribute
     "edge_missing_id": "warn",        # a connector with no identifier
     "edge_unlabelled": "warn",        # a connector that does not say what flows
@@ -54,9 +56,16 @@ DEFAULT_RULES = {
     "not_in_catalogue": "error",      # an identifier absent from the declared catalogue
     "doc_not_in_diagram": "warn",     # the document claims it, the diagram lacks it
     "diagram_not_in_doc": "warn",     # the diagram shows it, the document omits it
+    "composite_boundary": "error",
+    "composite_part": "error",
+    "composite_port": "error",
+    "internal_connections": "error",  # an Internal Connections table outside Composition, in a
+                                      # document with no parts, or not a composite structure
     "id_unmatched": "error",          # a table cell holds text no identifier rule matches
     "id_attr_mismatch": "error",      # a local id in a catalogue attribute, or the reverse
-    "mapping_missing": "warn",        # a local node with no mapping row
+    "mapping_missing": "off",         # a local node with no mapping row; a local id is
+                                      # unmapped by definition, so on only where a
+                                      # repository keeps mappings
     "mapping_unknown_local": "error", # a mapping row for a local id that is not a node
     "mapping_invalid": "error",       # a relationship outside the vocabulary, or one that
                                       # contradicts its target (gap with a target, etc.)
@@ -82,7 +91,41 @@ DEFAULT_RULES = {
     "pattern_type_series": "warn",    # a type's document numbered in another series
     "pattern_type_physical": "warn",  # more or fewer physical boxes than the type allows
     "implements_missing": "warn",     # front matter implements an id with no document
+    # Controls and guardrails, [markdown.controls]: see controls.py.
+    "control_unmatched": "warn",      # a controls row whose Control cell leads with no id
+    "control_duplicate_id": "error",  # the same control twice in the document
+    "control_not_in_catalogue": "error",  # a catalogued control absent from its catalogue
+    "control_attr_mismatch": "error", # a local control id held as a catalogued one, or the reverse
+    "control_unknown_target": "error",# a badge applied to something that is not a box or line
+    "control_not_in_diagram": "warn", # the document applies a control the diagram does not show
+    "control_not_in_doc": "warn",     # a badge for a control, or a target, the document lacks
+    "control_misplaced": "warn",      # a badge drawn away from the box it says it applies to
+    # Risks, [markdown.risks]: the same overlay as controls, with the risk rules beside it.
+    "risk_unmatched": "warn",
+    "risk_duplicate_id": "error",
+    "risk_not_in_catalogue": "error",
+    "risk_attr_mismatch": "error",
+    "risk_unknown_target": "error",
+    "risk_not_in_diagram": "warn",
+    "risk_not_in_doc": "warn",
+    "risk_misplaced": "warn",
+    "risk_unmitigated": "warn",       # a listed risk no control's Mitigates names
+    "control_mitigates_unknown": "warn",  # Mitigates names a risk the Risks table lacks
+    "control_without_risk": "warn",   # a control mitigating no listed risk; only checked
+                                      # when the document has a Risks table
+    "risk_controls_mismatch": "warn",  # a risk's Controls cell differs from the controls
+                                       # whose Mitigates name it
+    # Ports, the Provider Port and Consumer Port columns of an edge table.
+    "port_direction": "warn",         # one box's port both provided and consumed
+    "port_mismatch": "warn",          # the document's port differs from the diagram's
 }
+
+# Edge-table columns for the ports at each end, read when a table binds no column of its
+# own for the role. The provider is the edge's source and the consumer its target.
+# Shown to readers as integration points; the Port headers are still read.
+DEFAULT_PORT_COLUMNS = {"source_port": "Provider integration point|Provider Port",
+                        "target_port": "Consumer integration point|Consumer Port"}
+EDGE_ROLES = ("id", "source", "target", "label", "source_port", "target_port")
 
 # A pattern's identifier, as a Uses cell names it: `PAT-905 S1`.
 DEFAULT_PATTERN_ID = r"[A-Z]{2,5}-[0-9]{3}"
@@ -99,20 +142,132 @@ class TableSpec:
     entity: str                        # node | edge
     columns: dict = field(default_factory=dict)
     id_pattern: str = ""
+    # The order `emit` writes the bound columns in, by role (id, source, target, label,
+    # source_port, target_port); empty for the default. Reading matches columns by header,
+    # never by position.
+    order: list = field(default_factory=list)
 
     @property
     def id_re(self):
         return re.compile(self.id_pattern) if self.id_pattern else None
+
+    def column(self, role: str) -> str:
+        """The header for a role, with the port roles defaulted for an edge table."""
+        if role in self.columns:
+            return self.columns[role]
+        if self.entity == "edge":
+            return DEFAULT_PORT_COLUMNS.get(role, "")
+        return ""
 
 
 @dataclass
 class ScenarioSpec:
     section: str = "Scenarios"
     heading_pattern: str = r"^(S\d+)\b[\s:.-]*(.*)$"
+    # A column may name alternatives, `Connection|Interface`: the first a row has is read,
+    # and the first is what `emit` writes.
     columns: dict = field(default_factory=lambda: {
-        "step": "Step", "actor": "Actor", "action": "Action", "edge": "Interface",
+        "step": "Step", "actor": "Actor", "action": "Action", "edge": "Connection|Interface",
         "target": "Target", "uses": "Uses",
     })
+
+
+@dataclass
+class ControlSpec:
+    """The controls-and-guardrails table, and how its badges are drawn.
+
+    A control's id is alone in its Control cell, `LC-01`, and its statement in Description;
+    a table that leads the Control cell with the id and follows it with the statement,
+    `LC-01 Tokens never leave the gateway`, is read too. It is catalogued when it matches
+    `id_pattern`, and local when it matches `local_pattern`, scoped to the document like
+    a local node. The applies-to cell names the boxes and lines it applies to by their
+    ids, among any prose; naming none applies it system-wide. A table none of whose rows
+    leads with an id is not read, so a document with an unnumbered controls table is
+    left alone.
+    """
+    section: str = "Controls"
+    id_pattern: str = r"C-[A-Z]*[0-9]{3}"
+    local_pattern: str = r"LC-[0-9]{2,3}"
+    columns: dict = field(default_factory=lambda: {
+        "id": "Control", "name": "Description|Control", "applies": "Applies To",
+        "mitigates": "Mitigates",
+    })
+    layer: str = "Controls"
+    # draw.io attributes on each badge: the control id (catalogued or local, as for
+    # nodes), and the box or line id it applies to, empty for a system-wide badge.
+    id_attr: str = "control_id"
+    local_attr: str = "local_control_id"
+    applies_attr: str = "applies_to"
+    # What the overlay holds: "control" or "risk". It names the rules, the catalogue
+    # entity, the badge cell ids and the style keys.
+    kind: str = "control"
+    layer_id: str = "controls-layer"
+    cell_prefix: str = "ctl"
+    # What a badge shows: its id with `label_strip`, a regex matched at the start, removed,
+    # so SEC:GSC-001 is drawn GSC-001. The id attribute, the tooltip and the link keep it.
+    label_strip: str = ""
+    # A badge's colours from the row's status cell (columns.status): the first key the
+    # status contains, case-insensitively, gives the style fragment (fillColor,
+    # strokeColor, fontColor) that replaces the badge's own. No match keeps the default.
+    status_styles: dict = field(default_factory=dict)
+
+    def display(self, ident) -> str:
+        s = str(ident or "")
+        return re.sub(r"^(?:" + self.label_strip + r")", "", s) if self.label_strip else s
+
+    def status_style(self, status) -> str:
+        t = str(status or "").upper()
+        if not t:
+            return ""
+        return next((v for k, v in self.status_styles.items() if k.upper() in t), "")
+
+    @property
+    def id_re(self):
+        return re.compile(r"^\s*(?:" + self.id_pattern + r")(?![A-Za-z0-9])") if self.id_pattern else None
+
+    @property
+    def local_re(self):
+        return re.compile(r"^\s*(?:" + self.local_pattern + r")(?![A-Za-z0-9])") if self.local_pattern else None
+
+    def is_local(self, ident: str) -> bool:
+        return bool(self.local_pattern and ident and re.fullmatch(self.local_pattern, str(ident)))
+
+    def attr_for(self, ident: str) -> str:
+        return self.local_attr if self.is_local(ident) else self.id_attr
+
+    def ids_in(self, text: str) -> list:
+        """Every id of this kind named anywhere in a cell, in order: `LR-01, LR-03`."""
+        pats = [p for p in (self.local_pattern, self.id_pattern) if p]
+        if not pats or not text:
+            return []
+        rx = re.compile(r"(?<![A-Za-z0-9-])(?:" + "|".join(pats) + r")(?![A-Za-z0-9])")
+        out = []
+        for mm in rx.finditer(text):
+            if mm.group(0) not in out:
+                out.append(mm.group(0))
+        return out
+
+
+@dataclass
+class RiskSpec(ControlSpec):
+    """The risks table: inherent risks and where they arise, drawn like controls on a
+    layer of their own. A risk is local by default, `LR-01`, citing its catalogued threat
+    or risk in Source; a binding may set `id_pattern` and an `entity = "risk"` catalogue
+    for catalogued risk ids."""
+    section: str = "Risks"
+    id_pattern: str = ""
+    local_pattern: str = r"LR-[0-9]{2,3}"
+    columns: dict = field(default_factory=lambda: {
+        "id": "Risk", "name": "Description|Risk", "applies": "Arises at", "source": "Source",
+        "controls": "Controls|Mitigated by",
+    })
+    layer: str = "Risks"
+    id_attr: str = "risk_id"
+    local_attr: str = "local_risk_id"
+    applies_attr: str = "applies_to"
+    kind: str = "risk"
+    layer_id: str = "risks-layer"
+    cell_prefix: str = "risk"
 
 
 @dataclass
@@ -157,6 +312,13 @@ class Catalogue:
     # technology-neutral building blocks, "physical" for one of products. Empty means the
     # catalogue says nothing about abstraction, and its identifiers are left out of it.
     level: str = ""
+    # What the catalogue lists: "node" (boxes, the default) or "control" (controls and
+    # guardrails). A box is checked against node catalogues, a control against control
+    # catalogues, so one register never vouches for the other's identifiers.
+    entity: str = "node"
+
+
+CATALOGUE_ENTITIES = ("node", "control", "risk")
 
 
 # Abstraction levels a node can contribute, from most to least abstract.
@@ -187,6 +349,9 @@ class Config:
     node_id_attrs: tuple = ("node_id",)
     edge_id_attr: str = "edge_id"
     group_attr: str = "group"
+    # A catalogued box is labelled with its identifier above its name, `SBB-018.2` then
+    # `Kong MCP Gateway`, so a reader of the picture can look it up. Local ids are not shown.
+    label_ids: bool = True
     kind_attr: str = "kind"
     # Local identifiers, for elements with no catalogue entry yet. Either a pattern, such as
     # '[0-9]{1,3}' for plain numbers, or a reserved prefix followed by two or three digits.
@@ -197,6 +362,8 @@ class Config:
     # markdown contract
     tables: list = field(default_factory=list)
     scenarios: ScenarioSpec = field(default_factory=ScenarioSpec)
+    controls: ControlSpec = field(default_factory=ControlSpec)
+    risks: RiskSpec = field(default_factory=RiskSpec)
     mapping: MappingSpec = field(default_factory=MappingSpec)
     # composing patterns: where participating patterns are found, what their ids look like, and
     # which front matter statuses count as approved
@@ -310,9 +477,16 @@ def default_config() -> Config:
                   columns={"id": "Component", "label": "Component", "group": "Group"}),
         TableSpec(section="Edges", entity="edge",
                   columns={"id": "Edge", "source": "From", "target": "To", "label": "Purpose"}),
+        # A connection is a consumer using a provider's interface, so the consumer comes
+        # first. Interfaces is the earlier name for the same table, still read.
+        TableSpec(section="Connections", entity="edge",
+                  columns={"id": "Connection", "source": "Provider", "target": "Consumer",
+                           "label": "Purpose"},
+                  order=["id", "target", "source", "label"]),
         TableSpec(section="Interfaces", entity="edge",
                   columns={"id": "Interface", "source": "Provider", "target": "Consumer",
-                           "label": "Purpose"}),
+                           "label": "Purpose"},
+                  order=["id", "target", "source", "label"]),
     ])
 
 
@@ -371,6 +545,7 @@ def load(path: str | None, near: str | None = None) -> Config:
     cfg.node_id_attrs = tuple(m.get("node_id_attrs", cfg.node_id_attrs))
     cfg.edge_id_attr = m.get("edge_id_attr", cfg.edge_id_attr)
     cfg.group_attr = m.get("group_attr", cfg.group_attr)
+    cfg.label_ids = bool(m.get("label_ids", cfg.label_ids))
     cfg.kind_attr = m.get("kind_attr", cfg.kind_attr)
     cfg.local_prefix = str(m.get("local_prefix", cfg.local_prefix) or "")
     cfg.local_pattern = str(m.get("local_pattern", cfg.local_pattern) or "")
@@ -418,8 +593,14 @@ def load(path: str | None, near: str | None = None) -> Config:
 
     md = raw.get("markdown", {})
     cfg.tables = [TableSpec(section=t["section"], entity=t.get("entity", "node"),
-                            columns=t.get("columns", {}), id_pattern=t.get("id_pattern", ""))
+                            columns=t.get("columns", {}), id_pattern=t.get("id_pattern", ""),
+                            order=list(t.get("order", []) or []))
                   for t in md.get("tables", [])]
+    for t in cfg.tables:
+        bad = [r for r in t.order if r not in EDGE_ROLES]
+        if bad:
+            raise SystemExit(f"  ! {path}: [[markdown.tables]] '{t.section}' order names "
+                             f"{', '.join(bad)}; expected {', '.join(EDGE_ROLES)}")
     if not cfg.tables:
         cfg.tables = default_config().tables
     if "scenarios" in md:
@@ -435,12 +616,39 @@ def load(path: str | None, near: str | None = None) -> Config:
             section=mp.get("section", MappingSpec.section),
             columns={**MappingSpec().columns, **mp.get("columns", {})},
         )
+    for name, cls in (("controls", ControlSpec), ("risks", RiskSpec)):
+        if name not in md:
+            continue
+        c = md[name]
+        d = cls()
+        spec = cls(
+            section=c.get("section", d.section),
+            id_pattern=c.get("id_pattern", d.id_pattern),
+            local_pattern=c.get("local_pattern", d.local_pattern),
+            columns={**d.columns, **c.get("columns", {})},
+            layer=c.get("layer", d.layer),
+            id_attr=c.get("id_attr", d.id_attr),
+            local_attr=c.get("local_attr", d.local_attr),
+            applies_attr=c.get("applies_attr", d.applies_attr),
+            label_strip=c.get("label_strip", d.label_strip),
+            status_styles=dict(c.get("status_styles", {}) or {}),
+        )
+        setattr(cfg, name, spec)
+        for key in ("id_pattern", "local_pattern", "label_strip"):
+            try:
+                re.compile(getattr(spec, key) or "")
+            except re.error as ex:
+                raise SystemExit(f"  ! {path}: [markdown.{name}] {key} is not a valid regex: {ex}")
 
-    cfg.catalogues = [Catalogue(path=c["path"], column=c["column"], level=c.get("level", ""))
+    cfg.catalogues = [Catalogue(path=c["path"], column=c["column"], level=c.get("level", ""),
+                                entity=c.get("entity", "node"))
                       for c in raw.get("catalogues", [])]
     for c in cfg.catalogues:
         if c.level and c.level not in LEVELS:
             raise SystemExit(f"  ! catalogue {c.path} has level '{c.level}'; expected one of {LEVELS}")
+        if c.entity not in CATALOGUE_ENTITIES:
+            raise SystemExit(f"  ! catalogue {c.path} has entity '{c.entity}'; expected one of "
+                             f"{CATALOGUE_ENTITIES}")
 
     for k, v in (raw.get("rules") or {}).items():
         if v not in SEVERITIES:

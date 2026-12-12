@@ -848,7 +848,7 @@ class RegionTests(Base):
         r = found["PAT-905"]
         self.assertEqual(r["label"], "PAT-905 Payment capture")
         self.assertEqual(r["parent"], drawio.REGIONS_LAYER_ID)
-        self.assertIn("dashed=1", r["style"])
+        self.assertIn("verticalLabelPosition=top", r["style"])  # titled above its outline
         self.assertIn("fillColor=none", r["style"])
         self.assertNotIn("container=1", r["style"])
         # ABB-901 is laid out at (80, 208), 220 by 80: padding 24, and 22 more for the label.

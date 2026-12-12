@@ -90,7 +90,8 @@ def cmd_validate(a) -> int:
         other = None
         findings = (validate_mod.structural(primary, cfg) + validate_mod.catalogue(primary, cfg)
                     + validate_mod.mapping(primary, cfg) + validate_mod.composition(primary, cfg)
-                    + validate_mod.links(primary, cfg) + validate_mod.pattern_types(primary, cfg))
+                    + validate_mod.links(primary, cfg) + validate_mod.pattern_types(primary, cfg)
+                    + validate_mod.controls(primary, cfg))
 
     # A composite pattern, whose scenarios run other patterns, gets a one-line summary of
     # its composition; `model composition` prints the tree.
@@ -208,6 +209,20 @@ def _shown(path):
         return os.path.relpath(path)
     except ValueError:
         return os.path.abspath(path)
+
+
+def cmd_restyle(a) -> int:
+    cfg = config_mod.load(a.config, near=a.doc)
+    doc = load(a.doc, cfg)
+    if not os.path.exists(a.drawio):
+        return _err(f"  ! {a.drawio}: not found. Use `emit --to drawio` to create it first.")
+    changes = sync_mod.restyle(doc, a.drawio, cfg, force=a.force, dry_run=a.dry_run)
+    for c in changes[:MAX_FINDINGS]:
+        print(f"  {c}")
+    if len(changes) > MAX_FINDINGS:
+        print(f"  ... and {len(changes) - MAX_FINDINGS} more")
+    print(f"  {len(changes)} {'would change' if a.dry_run else 'changed'} in {a.drawio}")
+    return 0
 
 
 def cmd_sync(a) -> int:
@@ -384,9 +399,28 @@ def cmd_animate(a) -> int:
     except SystemExit as e:                      # draw.io missing or failed
         return _err(str(e), 3)
     steps = ", ".join(f"{k} {n}" for k, n in r["scenarios"].items())
-    print(f"  {_shown(r['path'])} ({r['bytes'] // 1024} KB; {steps} steps). Opens from disk.")
+    ctl = f"; {r['controls']} control(s)" if r.get("controls") else ""
+    ctl += f"; {r['risks']} risk(s)" if r.get("risks") else ""
+    print(f"  {_shown(r['path'])} ({r['bytes'] // 1024} KB; {steps or 'no'} steps{ctl}). Opens from disk.")
     for n in r.get("notes", []):
         print(f"  {n}" if n.startswith("warn") else f"  note: {n}", file=sys.stderr)
+    return 0
+
+
+def cmd_controls_view(a) -> int:
+    cfg = config_mod.load(a.config, near=a.doc)
+    kind = getattr(a, "kind", "control")
+    try:
+        r = animate_mod.controls_view(a.doc, cfg, out=a.out, image=a.image,
+                                      drawio_bin=a.drawio_bin, force=a.force,
+                                      render_mode=a.render, kind=kind,
+                                      panel=getattr(a, "panel", False))
+    except animate_mod.AnimateError as e:
+        return _err(str(e), 1)
+    except SystemExit as e:
+        return _err(str(e), 3)
+    print(f"  {_shown(r['path'])} ({r['bytes'] // 1024} KB; {r['controls']} {kind}(s), "
+          f"{r['badges']} badge(s) on boxes and lines, {r['tray']} system-wide)")
     return 0
 
 
@@ -421,11 +455,16 @@ def cmd_stamp(a) -> int:
 
 
 def cmd_drawio(a) -> int:
-    """Where draw.io desktop is, or exit 1 if it is not installed."""
+    """What renders views here: draw.io desktop, or the browser engine; exit 1 if neither."""
     exe = render_mod.available(a.drawio_bin)
     if not exe:
-        print("  draw.io desktop not found; views must be exported by hand and stamped")
+        print("  draw.io desktop not found, and the browser engine cannot run (it needs node "
+              "on PATH and playwright in the workspace); views must be exported by hand and stamped")
         return 1
+    if exe == render_mod.BROWSER:
+        print("  draw.io desktop not found; views render with the browser engine "
+              "(draw.io's viewer in a headless Edge or Chrome)")
+        return 0
     print(f"  {exe}")
     return 0
 
@@ -475,7 +514,7 @@ def build_parser():
     ch.add_argument("--json", action="store_true", help="machine-readable output on stdout")
     ch.set_defaults(fn=cmd_composition)
 
-    r = sub.add_parser("render", help="export a .drawio via the draw.io desktop CLI")
+    r = sub.add_parser("render", help="export a .drawio via the draw.io desktop CLI, or the browser engine without it")
     r.add_argument("input")
     r.add_argument("--out", required=True)
     r.add_argument("--format", help="svg (default) | png | pdf | jpg")
@@ -504,6 +543,14 @@ def build_parser():
                         "adding new ones")
     y.add_argument("--json", action="store_true")
     y.set_defaults(fn=cmd_sync)
+
+    rs = common(sub.add_parser("restyle", help="bring a diagram's generated styles to the binding's [style], keeping its layout"))
+    rs.add_argument("doc", help="the document")
+    rs.add_argument("drawio", help="the diagram")
+    rs.add_argument("--force", action="store_true",
+                    help="restyle every box and connection, including ones an author styled by hand")
+    rs.add_argument("--dry-run", action="store_true", help="report without writing")
+    rs.set_defaults(fn=cmd_restyle)
 
     n = common(sub.add_parser("rename", help="change an identifier in a document and its diagram"))
     n.add_argument("doc")
@@ -540,6 +587,22 @@ def build_parser():
     an.add_argument("--force", action="store_true", help="animate even if validation reports errors")
     an.add_argument("--drawio-bin", help="path to the draw.io executable")
     an.set_defaults(fn=cmd_animate)
+
+    for name, kind in (("controls-view", "control"), ("risks-view", "risk")):
+        cv = common(sub.add_parser(name,
+                                   help=f"write the {kind}s view, the structure with its {kind} "
+                                        f"badges, without draw.io"))
+        cv.add_argument("doc", help="the .md document; its declared diagram supplies the badges")
+        cv.add_argument("--out", help=f"default: <stem>-{kind}s.svg beside the diagram")
+        cv.add_argument("--image", help="a PNG or SVG of the structure layer to use as it is")
+        cv.add_argument("--render", default="auto", choices=animate_mod.RENDER_MODES,
+                        help="how to get the structure view, as for animate")
+        cv.add_argument("--force", action="store_true", help="compose even if validation reports errors")
+        cv.add_argument("--drawio-bin", help="path to the draw.io executable")
+        cv.add_argument("--panel", action="store_true",
+                        help=f"add a panel on the right listing every {kind} by id and name; "
+                             f"off by default, so the view is the diagram alone")
+        cv.set_defaults(fn=cmd_controls_view, kind=kind)
 
     st = sub.add_parser("stamp", help="record a hand-exported view against its diagram, or --check one")
     st.add_argument("image", help="the exported .svg or .png")

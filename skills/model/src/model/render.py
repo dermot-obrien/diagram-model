@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Render a .drawio through the draw.io desktop CLI.
+"""Render a .drawio through the draw.io desktop CLI, or, without it, through draw.io's own
+viewer code in a headless browser (the browser engine, below).
 
 draw.io is an Electron app that doubles as its own CLI, which brings a specific set of
 traps, all of which this module works around:
@@ -59,12 +60,105 @@ def find_binary(explicit=None) -> str:
 
 
 def available(explicit=None):
-    """The draw.io executable, or None. The quiet form of find_binary, for callers that
-    have a way forward without draw.io, such as a committed, stamped view."""
+    """Something that can render: the draw.io executable, or BROWSER when draw.io desktop
+    is not installed but the browser engine is usable, or None. The quiet form of
+    find_binary, for callers that have a way forward without rendering, such as a
+    committed, stamped view."""
+    exe = desktop(explicit)
+    if exe:
+        return exe
+    return BROWSER if browser_engine() else None
+
+
+def desktop(explicit=None):
+    """The draw.io desktop executable, or None."""
     try:
         return find_binary(explicit)
     except SystemExit:
         return None
+
+
+# ------------------------------------------------------------------ browser engine
+#
+# Without draw.io desktop a view can still be rendered faithfully: draw.io's own viewer
+# code, the same code its web app draws with, run in a headless Edge or Chrome through
+# Playwright. It needs Node on PATH and Playwright in the workspace. The viewer script is
+# fetched once from diagrams.net into a user cache, or read from MODEL_DRAWIO_VIEWER; the
+# diagram itself never leaves the machine. MODEL_RENDER_ENGINE=desktop turns the engine off.
+
+BROWSER = "browser"
+VIEWER_URL = "https://viewer.diagrams.net/js/viewer-static.min.js"
+BROWSER_SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__)))), "scripts", "render-browser.mjs")
+_BROWSER = {}
+
+
+def browser_engine():
+    """The node executable when the browser engine can run here, else None."""
+    if "ok" in _BROWSER:
+        return _BROWSER["ok"]
+    ok = None
+    if os.environ.get("MODEL_RENDER_ENGINE", "").lower() != "desktop" and os.path.exists(BROWSER_SCRIPT):
+        node = shutil.which("node")
+        if node:
+            try:
+                p = subprocess.run([node, "-e", "require.resolve('playwright')"], cwd=os.getcwd(),
+                                   capture_output=True, text=True, timeout=30)
+                ok = node if p.returncode == 0 else None
+            except (OSError, subprocess.SubprocessError):
+                ok = None
+    _BROWSER["ok"] = ok
+    return ok
+
+
+def viewer_script() -> str:
+    """A local copy of draw.io's viewer script: MODEL_DRAWIO_VIEWER, else the cached
+    download, fetched on first use."""
+    explicit = os.environ.get("MODEL_DRAWIO_VIEWER")
+    if explicit:
+        if not os.path.exists(explicit):
+            raise SystemExit(f"  ! MODEL_DRAWIO_VIEWER names {explicit}, which does not exist")
+        return explicit
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    path = os.path.join(base, "model-skill", "viewer-static.min.js")
+    if os.path.exists(path) and os.path.getsize(path) > 0:
+        return path
+    import urllib.request
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    url = os.environ.get("MODEL_DRAWIO_VIEWER_URL", VIEWER_URL)
+    try:
+        # diagrams.net refuses Python's default user agent.
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (model-skill render)"})
+        with urllib.request.urlopen(req, timeout=120) as r, open(path + ".part", "wb") as fh:
+            fh.write(r.read())
+    except OSError as ex:
+        raise SystemExit(f"  ! could not fetch draw.io's viewer from {url}: {ex}\n"
+                         f"    Download it by hand and set MODEL_DRAWIO_VIEWER to the file.")
+    os.replace(path + ".part", path)
+    return path
+
+
+def _export_browser(path, out, fmt, layers, timeout):
+    import json
+    if fmt not in ("svg", "png"):
+        raise SystemExit(f"  ! the browser engine renders svg and png, not {fmt}; install draw.io desktop")
+    node = browser_engine()
+    if not node:
+        raise SystemExit("  ! draw.io desktop not found, and the browser engine cannot run "
+                         "(it needs node on PATH and playwright in the workspace)")
+    if layers:
+        resolve_layers(path, layers)            # every name must be a layer of the diagram
+    cmd = [node, BROWSER_SCRIPT, os.path.abspath(path), os.path.abspath(out), viewer_script()]
+    if layers:
+        cmd.append(json.dumps(list(layers)))
+    # A headless browser's cold start is slow on a busy machine, so it gets longer than
+    # draw.io desktop, and running out of time is reported, not raised.
+    limit = max(int(timeout or 0), 120) + 240
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=limit, cwd=os.getcwd())
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"  ! the browser engine did not finish rendering {os.path.basename(path)} "
+                         f"within {limit}s; try again, or set MODEL_RENDER_BROWSER_CHANNEL")
 
 
 def resolve_layers(path, names) -> list:
@@ -136,9 +230,22 @@ def export(path, out, fmt=None, layers=None, scale=None, width=None,
     """
     if theme not in THEMES:
         raise SystemExit(f"  ! unknown theme {theme!r}; use one of {', '.join(THEMES)}")
-    exe = find_binary(binary)
-    caps = capabilities(exe)
     fmt = (fmt or os.path.splitext(out)[1].lstrip(".") or "svg").lower()
+    exe = desktop(binary) if binary != BROWSER else None
+    if not exe:
+        if binary and binary != BROWSER:
+            find_binary(binary)                 # an explicit executable that is not there
+        os.makedirs(os.path.dirname(os.path.abspath(out)) or ".", exist_ok=True)
+        proc = _export_browser(path, out, fmt, layers, timeout)
+        if proc.returncode != 0 or not os.path.exists(out) or os.path.getsize(out) == 0:
+            msg = (proc.stderr or proc.stdout or "").strip().split("\n")[-1]
+            raise SystemExit(f"  ! the browser engine produced nothing (exit {proc.returncode}){': ' + msg if msg else ''}")
+        if fmt == "svg":
+            pin_svg_theme(out, theme, transparent)
+        record = write_record(path, out, layers, by="model render (browser engine)")
+        return {"path": os.path.abspath(out), "bytes": os.path.getsize(out), "format": fmt,
+                "record": record, "engine": BROWSER}
+    caps = capabilities(exe)
     cmd = [exe, "-x", "-f", fmt, "-o", os.path.abspath(out)]
     # Only pass what this build understands. An unknown flag is not ignored; it breaks
     # argument parsing and the resulting error names the input file, not the flag.

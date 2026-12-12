@@ -4,6 +4,17 @@
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Semantic versions, with the contract defined as: MAJOR for a changed skill `name`, a removed command, a changed CLI interface or a changed model schema; MINOR for new commands, adapters or rules; PATCH for wording and fixes.
 
+## [0.12.0] - 2026-12-12
+
+### Added
+
+- Composite structure (`model.kind: composite-structure`): parts plus boundary ports drawn as numbered squares, filled dark for a provided port and white for a required one. An author may move a port's `side`; its label stays put. An optional Internal Connections subsection takes `flow`, `request` and `secondary` kinds, with a composite key. Rules `composite_boundary`, `composite_part` and `composite_port`.
+- Ports on connections. Edge tables may name a `Provider Port` and a `Consumer Port` (roles `source_port` and `target_port`). A port square is the smallest that holds its number, at least two digits, so `P1` shows as `01`. An extra shape of a box or a port is marked `copy="1"`, and a shape dropped on the wrong layer is recovered onto the one it belongs on.
+- House style. A catalogued box is labelled with its identifier above its name (`[model] label_ids`), and a one-row `KEY` panel sits under everything drawn, one swatch for each kind present. `restyle` brings generated styles to the binding's `[style]` without moving anything.
+- Control and risk overlays. `controls-view` and `risks-view` compose a badge layer from `[markdown.controls]` and `[markdown.risks]`. The controls live in `src/model/controls.py`; the table syntax and rules are in `references/controls.md` and `references/risks.md`.
+- A browser renderer, `scripts/render-browser.mjs`. When draw.io desktop is absent, `render` draws with draw.io's own viewer in a headless Edge or Chrome through Playwright, with the same layers, theme and render record.
+- Local-identifier and mapping rules, `sync` handling of generated labels, and animation of port steps.
+
 ## [0.9.2] - 2026-10-18
 
 ### Fixed
