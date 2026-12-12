@@ -2,9 +2,9 @@
 name: model
 description: Treat a diagram and a document as two views of one model of boxes and lines. Extract a model from Markdown tables, draw.io, JSON or YAML; emit it to any of those; validate one representation against another to catch a re-pointed arrow or an undrawn row; overlay a controls-and-guardrails table on the diagram as badges, catalogued or local; and render draw.io layers to SVG, PNG or PDF. Use when asked to generate a diagram from a table, check a diagram matches its document, export a diagram, list a diagram's layers, convert a model between formats, show which controls apply where on a diagram, or trace which patterns a composite pattern's scenarios run.
 license: CC-BY-4.0 AND Apache-2.0. Content under CC BY 4.0, code under Apache-2.0; see LICENSE and NOTICE.
-last_modified: 2026-12-06
 compatibility: Python 3.9 or newer; Python 3.11 or newer to read a binding file. Rendering needs draw.io desktop installed (the installed build, not the portable exe). Reading YAML needs PyYAML; writing YAML needs nothing.
 metadata:
+  last_modified: "2026-12-06"
   version: "0.12.0"
   homepage: https://github.com/dermot-obrien/diagram-model
   x-skill-requires: ""
