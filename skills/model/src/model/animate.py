@@ -28,6 +28,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 from . import composition, drawio, links, markdown, render, validate
+from .schema import Node
 
 DEFAULT_ACCENT = "#D6453D"
 TOLERANCE = 0.015          # relative difference between image and diagram aspect ratios
@@ -81,7 +82,9 @@ def geometry(path):
 
     on_base = {}
     for cid, c in cells.items():
-        if c.kind == "vertex" and c.geom and not c.attrs.get("scenario"):
+        # A port square sits on its connector's end, positioned relative to the line, so it
+        # has no box of its own to measure.
+        if c.kind == "vertex" and c.geom and not c.attrs.get("scenario") and not c.attrs.get(drawio.PORT_OF):
             layer = drawio._owning_layer(cells, c)
             if layer is not None and layer.id == base.id:
                 b = absolute(cid)
@@ -90,17 +93,30 @@ def geometry(path):
     return cells, on_base, base.id, drawio._strip_html(base.label) or "Structure"
 
 
+def _title_above(style: str) -> float:
+    """How far a region's title reaches above its outline: nothing when the title sits
+    inside, as the default region style has it; one line of its font, with the spacing
+    below it, when a binding puts it above (`verticalLabelPosition=top`)."""
+    s = dict(p.split("=", 1) for p in (style or "").split(";") if "=" in p)
+    if s.get("verticalLabelPosition") != "top":
+        return 0.0
+    return round(_num(s.get("fontSize"), 12.0) * 1.3 + _num(s.get("spacingBottom"), 0.0)
+                 + _num(s.get("spacing"), 0.0))
+
+
 def region_boxes(path):
     """{cell id: (x, y, w, h)} of the participating patterns' regions, which sit on
-    their own layer at absolute positions."""
+    their own layer at absolute positions. A region whose title is drawn above its
+    outline reaches that much higher in the rendered view, so its box does too."""
     pages = list(drawio.iter_pages(path))
     if not pages:
         return {}
     out = {}
     for cid, c in drawio._parse_page(pages[0][3]).items():
         if c.kind == "vertex" and c.geom and c.attrs.get("participant"):
-            out[cid] = (_num(c.geom.get("x")), _num(c.geom.get("y")),
-                        _num(c.geom.get("width")), _num(c.geom.get("height")))
+            above = _title_above(c.style) if c.label else 0.0
+            out[cid] = (_num(c.geom.get("x")), _num(c.geom.get("y")) - above,
+                        _num(c.geom.get("width")), _num(c.geom.get("height")) + above)
     return out
 
 
@@ -205,6 +221,12 @@ def build(doc_path, cfg, diagram_path=None, image=None, drawio_bin=None, force=F
     cells, boxes, base_id, base_name = geometry(diagram_path)
     node_cell = {n.id: n.attrs.get("mxcell_id") for n in dia.nodes}
     doc_nodes = {n.id: n for n in doc.nodes}
+    # A composite structure's boundary ports are scenario endpoints as well as its parts.
+    if doc.attrs.get("model", {}).get("kind") == "composite-structure":
+        for p in dia.attrs.get("boundary_ports", []):
+            node_cell.setdefault(p["id"], p["mxcell_id"])
+        for p in doc.attrs.get("boundary_ports", []):
+            doc_nodes.setdefault(p["id"], Node(id=p["id"], label=p.get("name") or p["id"]))
     doc_edges = {e.id: e for e in doc.edges if e.id}
     doc_scen = {s.key: s for s in doc.scenarios}
     dia_scen = {s.key: s for s in dia.scenarios}
@@ -252,8 +274,8 @@ def build(doc_path, cfg, diagram_path=None, image=None, drawio_bin=None, force=F
                                 f"on the diagram")
         scenarios.append({"key": key, "name": ds.name or gs.name, "steps": steps})
 
-    if not scenarios and not problems:
-        problems.append("  no scenarios to animate")
+    if not scenarios and not doc.controls and not doc.risks and not problems:
+        problems.append("  no scenarios, controls or risks to animate")
     if problems:
         raise AnimateError("  ! cannot animate:\n" + "\n".join(problems))
 
@@ -290,6 +312,13 @@ def build(doc_path, cfg, diagram_path=None, image=None, drawio_bin=None, force=F
     areas = region_boxes(diagram_path)
     if areas:
         frames.append(bounds({**boxes, **areas}))
+    # A view rendered before the diagram had its key, and kept current by its record,
+    # spans the shapes without the key.
+    unkeyed = {k: v for k, v in boxes.items() if not (cells.get(k) and cells[k].attrs.get(drawio.KEY_ATTR))}
+    if unkeyed and len(unkeyed) < len(boxes):
+        frames.append(bounds(unkeyed))
+        if areas:
+            frames.append(bounds({**unkeyed, **areas}))
     # draw.io's export adds a one-unit border for the outer shapes' strokes, so a view of
     # boxes spanning 900x80 is 902x82. On a wide, flat diagram that alone moves the
     # proportions past the tolerance, so each extent is also tried with that border.
@@ -313,6 +342,51 @@ def build(doc_path, cfg, diagram_path=None, image=None, drawio_bin=None, force=F
     def px(b):
         return [round((b[0] - x0) * s + ox, 1), round((b[1] - y0) * s + oy, 1),
                 round(b[2] * s, 1), round(b[3] * s, 1)]
+
+    # Controls and risks: every badge the diagram draws, positioned on the view, with what
+    # the document says each is and applies to. A badge in the system-wide tray sits
+    # below the structure, outside the view, so the page lines those up along its foot.
+    def overlay(spec, items):
+        out = []
+        dia_badges = dia.attrs.get(f"{spec.kind}_badges", [])
+        for c in items:
+            local = spec.is_local(c.id)
+            drawn = [b for b in dia_badges if b["control"] == c.id]
+            entry = {"id": c.id, "label": spec.display(c.id), "name": c.name, "local": local,
+                     "applies": c.attrs.get("applies_text", ""), "targets": [], "ends": [],
+                     "badges": [px(b["box"]) for b in drawn if b["target"] and b.get("box")],
+                     "tray": (not c.applies) or any(not b["target"] for b in drawn)}
+            status = c.attrs.get("status", "")
+            if status:
+                entry["status"] = status
+            over = spec.status_style(status)
+            if over:
+                from .controls import style_colours
+                entry["colours"] = style_colours(over)
+            if spec.kind == "risk":
+                entry["risk"] = True
+                entry["source"] = c.attrs.get("source", "")
+                entry["by"] = [k.id for k in doc.controls if c.id in k.mitigates]
+            elif c.mitigates:
+                entry["mitigates"] = list(c.mitigates)
+            for t in c.applies:
+                if boxes.get(node_cell.get(t)):
+                    entry["targets"].append(t)
+                    used_nodes.add(t)
+                elif t in doc_edges:
+                    ends = [x for x in (doc_edges[t].source, doc_edges[t].target)
+                            if x in doc_nodes and boxes.get(node_cell.get(x))]
+                    entry["ends"].append(ends)
+                    used_nodes.update(ends)
+            if not local:
+                link = links.resolve(cfg, c.id, page_dir)
+                if link is not None and link.href:
+                    entry.update({"href": link.href, "target": link.target})
+            out.append(entry)
+        return out
+
+    controls = overlay(cfg.controls, doc.controls)
+    risks = overlay(cfg.risks, doc.risks)
 
     # Sorted, because used_nodes is a set and string hashing is randomised per process:
     # iterating it directly gives a different page on every run from the same inputs.
@@ -343,7 +417,9 @@ def build(doc_path, cfg, diagram_path=None, image=None, drawio_bin=None, force=F
                                      "details": [[k.replace("_", " ").capitalize(), v]
                                                  for k, v in e.attrs.items()][:3]}
     return {"title": doc.name or os.path.basename(doc_path), "size": [W, H], "nodes": nodes,
-            "edges": edges, "scenarios": scenarios, "hot": hot, "notes": notes, "mime": mime,
+            "edges": edges, "scenarios": scenarios, "controls": controls, "risks": risks,
+            "hot": hot,
+            "notes": notes, "mime": mime,
             "image": base64.b64encode(view).decode("ascii")}
 
 
@@ -396,6 +472,206 @@ def _links(data, out):
     return notes
 
 
+def controls_out(diagram_path):
+    """Where the controls view goes: `<stem>-controls.svg` beside the diagram, the name
+    `scan` lists it under."""
+    return os.path.splitext(diagram_path)[0] + "-controls.svg"
+
+
+def risks_out(diagram_path):
+    """Where the risks view goes: `<stem>-risks.svg` beside the diagram."""
+    return os.path.splitext(diagram_path)[0] + "-risks.svg"
+
+
+def risks_view(doc_path, cfg, out=None, image=None, drawio_bin=None, force=False,
+               render_mode="auto", panel=False):
+    """The risks view: as `controls_view`, for the Risks layer."""
+    return controls_view(doc_path, cfg, out=out, image=image, drawio_bin=drawio_bin,
+                         force=force, render_mode=render_mode, kind="risk", panel=panel)
+
+
+def controls_view(doc_path, cfg, out=None, image=None, drawio_bin=None, force=False,
+                  render_mode="auto", kind="control", panel=False):
+    """Write the controls view without draw.io: the structure view with every badge drawn
+    where the diagram puts it, and the system-wide ones, which have no box to sit on, in a
+    labelled row under it. The view is the diagram alone, as large as it can be shown: the
+    document's table, and a deck's `list` strip, name each control. With `panel`, a panel
+    on the right lists every control by id and name instead, those drawn on the diagram
+    first and then the system-wide ones (for risks, with source and mitigating controls).
+
+    It is composed rather than rendered, from the same inputs as the walkthrough, so it
+    needs only a current structure view. A render record naming the diagram and the
+    Structure and Controls layers is written beside it, so a deck reports it stale when
+    the diagram changes. Returns {path, bytes, controls, badges}.
+    """
+    from . import drawio as drawio_mod
+    meta_doc = markdown.read(doc_path, cfg)
+    block = meta_doc.attrs.get("model") or {}
+    if not block.get("diagram"):
+        raise AnimateError(f"  ! {doc_path} declares no diagram")
+    diagram_path = os.path.join(os.path.dirname(doc_path), block["diagram"])
+    risky = kind == "risk"
+    spec = cfg.risks if risky else cfg.controls
+    out = out or (risks_out(diagram_path) if risky else controls_out(diagram_path))
+    data = build(doc_path, cfg, image=image, drawio_bin=drawio_bin, force=force,
+                 render_mode=render_mode, out=out)
+    items = data["risks"] if risky else data["controls"]
+    if not items:
+        raise AnimateError(f"  ! {doc_path} has no {kind}s to draw")
+    W, H = data["size"]
+    boxes = [b for c in items for b in c["badges"]]
+    h = sorted(b[3] for b in boxes)[len(boxes) // 2] if boxes else max(18.0, W * 0.012)
+    gap, pad = h * 0.35, h * 0.6
+    font = "system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"
+
+    def width(cid):
+        return max(h * 2.2, (len(cid) * 0.62 + 1.4) * h)
+
+    def badge(c, x, y, w):
+        dark = "#1F2A37"
+        dash = ""
+        if risky:
+            fill, ink, edge = "#DC2626", "#FFFFFF", "none"
+        else:
+            fill, ink, edge = ("#FFFFFF", dark, "#A2ABBA") if c["local"] else (dark, "#FFFFFF", dark)
+        col = c.get("colours") or {}
+        fill, ink, edge = col.get("fill") or fill, col.get("ink") or ink, col.get("stroke") or edge
+        sw = 0 if risky else max(1.0, h * .07)
+        body = (f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="{h / 2:.1f}" '
+                f'fill="{fill}" stroke="{edge}" stroke-width="{sw:.1f}"{dash}/>'
+                f'<text x="{x + w / 2:.1f}" y="{y + h * .68:.1f}" text-anchor="middle" '
+                f'font-size="{h * .5:.1f}" font-weight="700" fill="{ink}" font-family="{font}">'
+                f'{_esc(c.get("label") or c["id"])}</text>')
+        title = f'<title>{_esc((c["id"] + " " + c["name"]).strip() + (" · " + c["status"] if c.get("status") else ""))}</title>'
+        if c.get("href"):
+            return f'<a href="{_esc(c["href"])}">{title}{body}</a>'
+        return f"<g>{title}{body}</g>"
+
+    parts = []
+    for c in items:
+        for b in c["badges"]:
+            parts.append(badge(c, b[0], b[1], b[2]))
+
+    tray = [c for c in items if c["tray"]]
+    drawn = [c for c in items if c["badges"]]
+    if not panel:
+        # The system-wide badges in one row under the diagram, after a label; no panel.
+        TW, y = float(W), float(H)
+        row = [c for c in tray if c not in drawn]
+        if row:
+            ls = h * 0.62
+            x = pad
+            y = H + gap
+            parts.append(f'<text x="{x:.1f}" y="{y + h * .68:.1f}" font-size="{ls:.1f}" '
+                         f'font-weight="700" fill="#5B6474" font-family="{font}">System-wide</text>')
+            x += ls * 0.6 * len("System-wide") + gap * 2
+            # Sized like the badges drawn on the diagram, not the panel's.
+            ws = sorted(b[2] for b in boxes)
+            wd = ws[len(ws) // 2] if ws else None
+            for c in row:
+                w = max(wd, h * 0.62 * 0.62 * len(c.get("label") or c["id"]) + h * 0.6) if wd else width(c.get("label") or c["id"])
+                if x + w > W - pad:
+                    x, y = pad + ls * 0.6 * len("System-wide") + gap * 2, y + h + gap
+                parts.append(badge(c, x, y, w))
+                x += w + gap
+            y += h + pad
+        TH = max(float(H), y)
+        out_parts = []
+        return _write_view(data, out, parts, out_parts, TW, TH, W, H, risky, diagram_path, spec,
+                           items, boxes, tray, drawio_mod)
+
+    # The panel on the right lists every control by id and name: those drawn on the
+    # diagram first, then the system-wide ones, which have no box to sit on, then a key to
+    # the two badge styles. Names wrap to the panel's width.
+    tray = [c for c in items if c["tray"]]
+    drawn = [c for c in items if c["badges"]]
+    ts = max(h * 0.62, W * 0.0085)               # panel text size
+    lh = ts * 1.3
+    PW = W * 0.42
+    G = max(h * 1.2, W * 0.012)                   # white gap between the diagram and the panel
+    PX = W + G                                    # where the panel starts
+    x0 = PX + pad
+    bw = max(width(c.get("label") or c["id"]) for c in items)
+    tx = x0 + bw + gap * 2
+    per_line = max(12, int((PX + PW - pad - tx) / (ts * 0.52)))
+
+    def wrap(text):
+        lines, cur = [], ""
+        for word in str(text or "").split():
+            if cur and len(cur) + 1 + len(word) > per_line:
+                lines.append(cur)
+                cur = word
+            else:
+                cur = f"{cur} {word}".strip()
+        return lines + ([cur] if cur else []) or [""]
+
+    out_parts = [f'<rect x="{PX:.1f}" y="0" width="{PW:.1f}" height="__TH__" rx="{h * .4:.1f}" '
+                 f'fill="#F5F6F8"/>']
+    y = pad
+    for heading, group in (("Risks on the diagram" if risky else
+                            "Controls and guardrails on the diagram", drawn),
+                           ("System-wide", [c for c in tray if c not in drawn])):
+        if not group:
+            continue
+        out_parts.append(f'<text x="{x0:.1f}" y="{y + ts:.1f}" font-size="{ts * 1.05:.1f}" '
+                         f'font-weight="700" fill="#5B6474" font-family="{font}">'
+                         f'{_esc(heading)}</text>')
+        y += lh * 1.5
+        for c in group:
+            text = c["name"]
+            if risky and c.get("source"):
+                text += f" (source: {c['source']})"
+            if risky:
+                text += (f" Mitigated by {', '.join(c['by'])}." if c.get("by")
+                         else " No mitigating control listed.")
+            lines = wrap(text)
+            out_parts.append(badge(c, x0 + (bw - width(c.get("label") or c["id"])) / 2, y, width(c.get("label") or c["id"])))
+            for k, ln in enumerate(lines):
+                out_parts.append(f'<text x="{tx:.1f}" y="{y + h * .5 + ts * .36 + k * lh:.1f}" '
+                                 f'font-size="{ts:.1f}" fill="#1C2430" font-family="{font}">'
+                                 f'{_esc(ln)}</text>')
+            y += max(h, len(lines) * lh) + gap * 1.6
+        y += lh * 0.6
+    out_parts.append(f'<text x="{x0:.1f}" y="{y + ts:.1f}" font-size="{ts * .9:.1f}" '
+                     f'fill="#5B6474" font-family="{font}">'
+                     + ('Red: catalogued risk  ·  Red, dashed outline: local to this document</text>' if risky
+                        else 'Dark: catalogued control  ·  Light: local to this document</text>'))
+    y += lh + pad
+
+    TW, TH = PX + PW, max(H, y)
+    return _write_view(data, out, parts, out_parts, TW, TH, W, H, risky, diagram_path, spec,
+                       items, boxes, tray, drawio_mod)
+
+
+def _write_view(data, out, parts, out_parts, TW, TH, W, H, risky, diagram_path, spec,
+                items, boxes, tray, drawio_mod):
+    """Write a composed controls or risks view and its render record."""
+    img = data["image"]
+    # A badge the diagram places past the structure view's edge, such as one above a port
+    # on the top of the boundary, widens the canvas rather than being cut off.
+    m = max((b[3] for b in boxes), default=0) * 0.3
+    X0 = min([0.0] + [b[0] - m for b in boxes])
+    Y0 = min([0.0] + [b[1] - m for b in boxes])
+    TW = max([TW] + [b[0] + b[2] + m for b in boxes]) - X0
+    TH = max([TH] + [b[1] + b[3] + m for b in boxes]) - Y0
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+           f'width="{TW:.0f}" height="{TH:.0f}" viewBox="{X0:.0f} {Y0:.0f} {TW:.0f} {TH:.0f}">'
+           f'<title>{_esc(data["title"])}: {"risks" if risky else "controls and guardrails"}</title>'
+           f'<rect x="{X0:.0f}" y="{Y0:.0f}" width="{TW:.0f}" height="{TH:.0f}" fill="#FFFFFF"/>'
+           f'<image x="0" y="0" width="{W}" height="{H}" href="data:{data["mime"]};base64,{img}" '
+           f'xlink:href="data:{data["mime"]};base64,{img}"/>'
+           + "".join(parts) + "".join(out_parts).replace("__TH__", f"{TH + Y0:.0f}") + "</svg>\n")
+    os.makedirs(os.path.dirname(os.path.abspath(out)) or ".", exist_ok=True)
+    with open(out, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(svg)
+    base = drawio_mod.layer_names(diagram_path)[:1]
+    render.write_record(diagram_path, out, base + [spec.layer],
+                        by="model risks-view" if risky else "model controls-view")
+    return {"path": os.path.abspath(out), "bytes": os.path.getsize(out),
+            "controls": len(items), "kind": "risk" if risky else "control", "badges": len(boxes),
+            "tray": len(tray)}
+
+
 def default_out(doc_path):
     stem = os.path.splitext(os.path.basename(doc_path))[0]
     name = "scenarios.html" if stem == "index" else f"{stem}-scenarios.html"
@@ -422,6 +698,8 @@ def write(data, out, accent=DEFAULT_ACCENT, interval=3.2):
         fh.write(html)
     return {"path": os.path.abspath(out), "bytes": os.path.getsize(out),
             "scenarios": {s["key"]: len(s["steps"]) for s in data["scenarios"]},
+            "controls": len(data.get("controls") or []),
+            "risks": len(data.get("risks") or []),
             "notes": notes}
 
 
@@ -435,12 +713,13 @@ _TEMPLATE = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>__TITLE__: scenarios</title>
+<title>__TITLE__: walkthrough</title>
 <style>
 :root{--bg:#F5F6F8;--panel:#FFFFFF;--ink:#1C2430;--muted:#5B6474;--line:#D6DAE1;--accent:__ACCENT__;--pick:#2F4A6D;--shade:rgba(18,24,34,.55)}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#12161D;--panel:#1B212B;--ink:#E6EAF0;--muted:#A2ABBA;--line:#2F3846;--pick:#5C7FAD;--shade:rgba(0,0,0,.6)}}
 :root[data-theme="dark"]{--bg:#12161D;--panel:#1B212B;--ink:#E6EAF0;--muted:#A2ABBA;--line:#2F3846;--pick:#5C7FAD;--shade:rgba(0,0,0,.6)}
 *{box-sizing:border-box}
+[hidden]{display:none !important}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
 h1{font-size:17px;margin:0}
@@ -488,6 +767,18 @@ ol li button[aria-current="step"] .k,ol li.done .k{background:var(--accent);colo
 .cam::before{width:7px;height:1.5px}.cam::after{width:1.5px;height:7px}
 .cam.open{color:#8A93A3}
 .draw{stroke-dasharray:var(--len);stroke-dashoffset:var(--len);animation:draw .7s ease forwards}
+/* Controls: a catalogued control's badge is dark, a local one's white with a light grey outline */
+.cb{display:inline-block;flex:0 0 auto;align-self:flex-start;min-width:46px;text-align:center;border-radius:11px;padding:1px 8px;font-size:11px;font-weight:700;line-height:18px;background:#1F2A37;color:#fff;border:1.5px solid #1F2A37}
+.cb.local{background:#fff;color:#1F2A37;border-color:#A2ABBA}
+.cb.risk{background:#DC2626;color:#fff;border:1.5px solid transparent}
+.cb.risk.local{border-color:transparent}
+.capp{font-size:12px;color:var(--muted);margin:0 0 4px 62px}
+.cbadge{cursor:pointer}
+.cbadge a{cursor:pointer}
+.tray{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px;padding:8px 10px;border:1px dashed var(--line);border-radius:6px;background:var(--panel)}
+.tray .cb{cursor:pointer;transition:opacity .2s}
+.tray .cb.dim{opacity:.25}
+.tray .cb.on{outline:3px solid var(--accent);outline-offset:1px}
 @keyframes draw{to{stroke-dashoffset:0}}
 .pulse{animation:pulse 1.2s ease-in-out infinite}
 @keyframes pulse{50%{stroke-opacity:.35}}
@@ -496,7 +787,7 @@ ol li button[aria-current="step"] .k,ol li.done .k{background:var(--accent);colo
 </head>
 <body>
 <header>
-  <h1><a class="back" id="back" hidden>&#9664; Back to the composite pattern</a>__TITLE__: scenarios</h1>
+  <h1><a class="back" id="back" hidden>&#9664; Back to the composite pattern</a>__TITLE__: walkthrough</h1>
   <div class="tabs" role="group" aria-label="Scenario" id="tabs"></div>
 </header>
 <main>
@@ -515,10 +806,11 @@ ol li button[aria-current="step"] .k,ol li.done .k{background:var(--accent);colo
       </div>
       <div class="pop" id="pop" role="status" aria-live="polite"></div>
     </div>
+    <div class="tray" id="tray" hidden aria-label="System-wide controls"></div>
   </section>
   <aside>
     <h2 id="sname"></h2>
-    <div class="ctl">
+    <div class="ctl" id="ctlbar">
       <button id="prev" aria-label="Previous step">&#9664; Prev</button>
       <button id="next" aria-label="Next step">Next &#9654;</button>
       <button id="play" aria-label="Play">&#9654; Play</button>
@@ -526,6 +818,7 @@ ol li button[aria-current="step"] .k,ol li.done .k{background:var(--accent);colo
       <button id="follow" aria-pressed="true">Zoom to step: on</button>
       <span class="hint" id="hint">Arrow keys step, space plays</span>
     </div>
+    <p class="hint" id="chint" hidden>Select a control to see where it applies. Dark badges are catalogued controls, light ones are local to this document.</p>
     <div class="drill" id="drill" hidden></div>
     <ol id="steps"></ol>
   </aside>
@@ -533,7 +826,7 @@ ol li button[aria-current="step"] .k,ol li.done .k{background:var(--accent);colo
 <script>
 const D=__DATA__, W=D.size[0], H=D.size[1], K=W/2400, ACC="__ACCENT__", GREY="#8A93A3", NS="http://www.w3.org/2000/svg";
 const $=id=>document.getElementById(id);
-let si=0, i=-1, timer=null, follow=true, Z={z:1,tx:0,ty:0};
+let si=0, i=-1, timer=null, follow=true, Z={z:1,tx:0,ty:0}, mode="scen", ci=-1;
 function el(t,a,p){const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);p&&p.appendChild(e);return e;}
 const B=id=>{const n=D.nodes[id];return n?{x:n.box[0],y:n.box[1],w:n.box[2],h:n.box[3]}:null;};
 const nm=id=>(D.nodes[id]||{}).name||id;
@@ -597,35 +890,85 @@ function showPop(s){const p=$("pop"),E=D.edges[s.edge]||{};
     let[x,y]=[[cx,uy1+g],[cx,uy0-h-g],[ux1+g,cy],[ux0-w-g,cy]].find(fits)||[c.width-w-8,c.height-h-8];
     p.style.left=Math.max(8,Math.min(x,c.width-w-8))+"px";p.style.top=Math.max(8,Math.min(y,c.height-h-8))+"px";p.classList.add("on");});}
 function render(){const S=D.scenarios[si];$("done").innerHTML="";$("cur").innerHTML="";$("holes").innerHTML="";const used={};
-  S.steps.forEach((s,j)=>{if(j>i)return;const g=j===i?$("cur"):$("done"),k=used[s.from]=(used[s.from]??-1)+1;const mid=arrow(s.from,s.to,g,j===i,!!s.uses);badge(s.from,s.n,g,k);if(s.uses)subBadge(s,mid[2],mid[3],g);
+  // Before the first step every step is drawn, faintly, with its number: the scenario at a
+  // glance, which is also what a printed page or a deck slide shows.
+  S.steps.forEach((s,j)=>{if(i>=0&&j>i)return;const g=j===i?$("cur"):$("done"),k=used[s.from]=(used[s.from]??-1)+1;const mid=arrow(s.from,s.to,g,j===i,!!s.uses);badge(s.from,s.n,g,k);if(s.uses)subBadge(s,mid[2],mid[3],g);
     if(j===i){ring(s.from,g,false);ring(s.to,g,true);hole(s.from);hole(s.to);focus(s,mid);showPop(s);}});
   drillPanel(S.steps[i]);$("shade").setAttribute("opacity",i>=0?1:0);if(i<0){$("pop").classList.remove("on");setZ(1,0,0);}
   document.querySelectorAll("#steps li").forEach((li,j)=>{li.classList.toggle("done",j<i);const b=li.querySelector("button");b.removeAttribute("aria-current");if(j===i)b.setAttribute("aria-current","step");});}
 function go(n){i=Math.max(-1,Math.min(D.scenarios[si].steps.length-1,n));render();}
 function stop(){clearInterval(timer);timer=null;$("play").innerHTML="&#9654; Play";$("play").setAttribute("aria-label","Play");}
 function play(){if(timer){stop();return;}const L=D.scenarios[si].steps.length;if(i>=L-1)go(-1);$("play").innerHTML="&#10074;&#10074; Pause";$("play").setAttribute("aria-label","Pause");go(i+1);timer=setInterval(()=>{if(i>=D.scenarios[si].steps.length-1){stop();return;}go(i+1);},__INTERVAL__);}
-function pick(n){stop();si=n;i=-1;document.querySelectorAll("#tabs button").forEach((b,j)=>b.setAttribute("aria-pressed",j===n));
+function pick(n){stop();mode="scen";ci=-1;$("ctlbar").hidden=false;$("chint").hidden=true;$("tray").hidden=true;si=n;i=-1;document.querySelectorAll("#tabs button").forEach((b,j)=>b.setAttribute("aria-pressed",j===n));
   const S=D.scenarios[n];$("sname").textContent=S.key+" "+S.name;const ol=$("steps");ol.innerHTML="";
   S.steps.forEach((s,j)=>{const li=document.createElement("li"),b=document.createElement("button");b.innerHTML='<span class="k"></span><span></span>';b.firstChild.textContent=s.n;b.lastChild.textContent=s.action;if(s.uses){const c=document.createElement("span");c.className="chip";c.appendChild(cam(!s.uses.href));c.appendChild(document.createTextNode(s.uses.ref));b.lastChild.appendChild(c);}b.onclick=()=>{stop();go(j);};li.appendChild(b);
     if((D.nodes[s.from]||{}).href||(D.nodes[s.to]||{}).href){const w=document.createElement("div");w.className="who";w.appendChild(who(s.from));w.appendChild(document.createTextNode(" → "));w.appendChild(who(s.to));li.appendChild(w);}
     ol.appendChild(li);});
   render();try{localStorage.setItem(__STORE__,S.key);}catch(e){}}
 D.scenarios.forEach((S,n)=>{const b=document.createElement("button");b.textContent=S.key+" "+S.name;b.onclick=()=>pick(n);$("tabs").appendChild(b);});
+// Controls and guardrails: every badge on the view; selecting one dims the rest and shows
+// the boxes it applies to. System-wide badges sit below the structure, outside the view,
+// so they are lined up along its foot instead.
+let CK="controls",CT=D.controls||[];
+const cls=c=>"cb"+(c.risk?" risk":"")+(c.local?" local":"");
+function cbadge(c,box,g,dim){const[x,y,w,h]=box,G=el("g",{class:"cbadge",opacity:dim?.22:1},g);
+  const host=c.href&&!dim?el("a",{},G):G;if(c.href&&!dim)opens(host,c);
+  const ra={x,y,width:w,height:h,rx:h/2,fill:(c.colours&&c.colours.fill)||(c.risk?"#DC2626":(c.local?"#fff":"#1F2A37")),stroke:(c.colours&&c.colours.stroke)||(c.risk?"none":(c.local?"#A2ABBA":"#1F2A37")),"stroke-width":c.risk?0:Math.max(1,h*.07)};
+  el("rect",ra,host);
+  const t=el("text",{x:x+w/2,y:y+h*.68,"text-anchor":"middle","font-size":h*.5,"font-weight":700,fill:(c.colours&&c.colours.ink)||(c.risk?"#fff":(c.local?"#1F2A37":"#fff")),"font-family":"system-ui,sans-serif"},host);t.textContent=c.label||c.id;
+  const tt=el("title",{},host);tt.textContent=c.id+" "+c.name+(c.status?" · "+c.status:"")+(c.href?" (opens its page)":"");
+  G.addEventListener("click",e=>{if(!c.href||dim){e.preventDefault();selCtl(CT.indexOf(c));}});}
+function renderTray(sel){const t=$("tray"),items=CT.filter(c=>c.tray);t.innerHTML="";t.hidden=!items.length;if(!items.length)return;
+  const h=document.createElement("span");h.className="hint";h.textContent="System-wide";t.appendChild(h);
+  items.forEach(c=>{const b=document.createElement("span");b.className=cls(c)+(sel&&c!==sel?" dim":"")+(c===sel?" on":"");
+    b.textContent=c.label||c.id;b.title=c.id+" "+c.name+(c.status?" · "+c.status:"");if(c.colours){b.style.background=c.colours.fill;b.style.borderColor=c.colours.stroke;b.style.color=c.colours.ink;}b.setAttribute("role","button");b.tabIndex=0;b.onclick=()=>selCtl(CT.indexOf(c));t.appendChild(b);});}
+function renderControls(){$("done").innerHTML="";$("cur").innerHTML="";$("holes").innerHTML="";const sel=ci>=0?CT[ci]:null;
+  CT.forEach((c,j)=>c.badges.forEach(b=>cbadge(c,b,j===ci?$("cur"):$("done"),!!sel&&j!==ci)));
+  renderTray(sel);
+  if(sel){sel.targets.forEach(t=>{ring(t,$("cur"),true);hole(t);});sel.ends.forEach(e=>e.forEach(t=>{ring(t,$("cur"),false);hole(t);}));}
+  $("shade").setAttribute("opacity",sel?1:0);setZ(1,0,0);ctlPop(sel);
+  document.querySelectorAll("#steps li").forEach((li,j)=>{const b=li.querySelector("button");b.removeAttribute("aria-current");if(j===ci)b.setAttribute("aria-current","step");});}
+function ctlPop(c){const p=$("pop");if(!c){p.classList.remove("on");return;}
+  p.innerHTML='<div><span class="cb"></span> <span class="a"></span></div><div class="m"></div>';
+  const b=p.querySelector(".cb");b.textContent=c.id;b.className=cls(c);p.querySelector(".a").textContent=c.name;
+  const m=p.querySelector(".m"),what=c.risk?"risk":"control";
+  m.appendChild(document.createTextNode((c.local?"Local to this document":"Catalogued "+what)+(c.applies?"  ·  "+(c.risk?"arises at ":"")+c.applies:"")+(c.tray&&!c.targets.length&&!c.ends.length?"  ·  "+(c.risk?"system-wide":"applies system-wide"):"")
+    +(c.source?"  ·  source: "+c.source:"")+(c.risk?"  ·  "+(c.by&&c.by.length?"mitigated by "+c.by.join(", "):"no mitigating control listed"):"")+(c.mitigates?"  ·  mitigates "+c.mitigates.join(", "):"")));
+  if(c.href){m.appendChild(document.createTextNode("  ·  "));const a=document.createElement("a");opens(a,c);a.textContent=c.id+" page";m.appendChild(a);}
+  const cv=$("canvas").getBoundingClientRect();p.classList.remove("on");p.style.left="0px";p.style.top="0px";
+  requestAnimationFrame(()=>{p.style.left=Math.max(8,cv.width-p.offsetWidth-8)+"px";p.style.top="8px";p.classList.add("on");});}
+function selCtl(j){ci=(j===ci||j<0)?-1:Math.min(j,CT.length-1);renderControls();
+  try{history.replaceState(null,"","#"+encodeURIComponent(ci>=0?CT[ci].id:CK));}catch(e){}}
+function pickControls(sel,k){stop();if(k)CK=k;CT=D[CK]||[];mode="ctl";i=-1;ci=-1;$("ctlbar").hidden=true;$("drill").hidden=true;$("chint").hidden=false;
+  $("chint").textContent=CK==="risks"?"Select a risk to see where it arises and which controls mitigate it.":"Select a control to see where it applies. Dark badges are catalogued controls, light ones are local to this document.";
+  const tab=D.scenarios.length+(CK==="risks"&&(D.controls||[]).length?1:0);
+  document.querySelectorAll("#tabs button").forEach((b,j)=>b.setAttribute("aria-pressed",j===tab));
+  $("sname").textContent=CK==="risks"?"Risks":"Controls and guardrails";const ol=$("steps");ol.innerHTML="";
+  CT.forEach((c,j)=>{const li=document.createElement("li"),b=document.createElement("button"),k=document.createElement("span"),t=document.createElement("span");
+    k.className=cls(c);k.textContent=c.id;t.textContent=c.name;b.appendChild(k);b.appendChild(t);b.onclick=()=>selCtl(j);li.appendChild(b);
+    if(c.applies){const a=document.createElement("div");a.className="capp";a.textContent=c.applies;li.appendChild(a);}ol.appendChild(li);});
+  ci=sel??-1;renderControls();}
+if((D.controls||[]).length){const b=document.createElement("button");b.textContent="Controls";b.onclick=()=>pickControls(undefined,"controls");$("tabs").appendChild(b);}
+if((D.risks||[]).length){const b=document.createElement("button");b.textContent="Risks";b.onclick=()=>pickControls(undefined,"risks");$("tabs").appendChild(b);}
 $("follow").onclick=()=>{follow=!follow;$("follow").setAttribute("aria-pressed",follow);$("follow").textContent="Zoom to step: "+(follow?"on":"off");render();};
 $("prev").onclick=()=>{stop();go(i-1);};$("next").onclick=()=>{stop();go(i+1);};$("play").onclick=play;$("reset").onclick=()=>{stop();go(-1);};
-document.addEventListener("keydown",e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;if(e.key==="ArrowRight"){stop();go(i+1);}else if(e.key==="ArrowLeft"){stop();go(i-1);}else if(e.key===" "){e.preventDefault();play();}
+document.addEventListener("keydown",e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;
+  if(mode==="ctl"){if(e.key==="ArrowRight"||e.key==="ArrowDown"){e.preventDefault();selCtl(ci+1);}else if(e.key==="ArrowLeft"||e.key==="ArrowUp"){e.preventDefault();if(ci>0)selCtl(ci-1);}else if(e.key==="Escape"){selCtl(-1);}return;}
+  if(e.key==="ArrowRight"){stop();go(i+1);}else if(e.key==="ArrowLeft"){stop();go(i-1);}else if(e.key===" "){e.preventDefault();play();}
   else if(e.key==="d"||e.key==="D"){drill(D.scenarios[si].steps[i]);}else if((e.key==="b"||e.key==="B")&&BACK){location.assign(BACK);}});
-window.addEventListener("resize",()=>{if(i>=0)render();});
+window.addEventListener("resize",()=>{if(mode==="ctl")renderControls();else if(i>=0)render();});
 function fromHash(){let h="";try{h=decodeURIComponent(location.hash.slice(1));}catch(e){}if(!h)return null;
+  for(const k of ["controls","risks"]){const L=D[k]||[];if(h===k&&L.length)return["ctl",-1,k];
+    const j=L.findIndex(c=>c.id===h);if(j>=0)return["ctl",j,k];}
   for(let n=0;n<D.scenarios.length;n++){const S=D.scenarios[n],k=S.key;if(h===k)return[n,-1];
     if(h.startsWith(k+"-")){const m=Number(h.slice(k.length+1)),j=S.steps.findIndex(s=>s.n===m);if(j>=0)return[n,j];}}return null;}
-function openHash(){const h=fromHash();if(!h)return false;pick(h[0]);if(h[1]>=0)go(h[1]);return true;}
+function openHash(){const h=fromHash();if(!h)return false;if(h[0]==="ctl"){pickControls(h[1],h[2]);return true;}pick(h[0]);if(h[1]>=0)go(h[1]);return true;}
 window.addEventListener("hashchange",openHash);
 hotspots();
 if(BACK){const a=$("back");a.setAttribute("href",BACK);a.hidden=false;}
 {const sub=D.scenarios.some(S=>S.steps.some(s=>s.uses&&s.uses.href));if(sub)$("hint").textContent+=", D opens a participating pattern";if(BACK)$("hint").textContent+=", B goes back";}
 let start=0;try{const k=localStorage.getItem(__STORE__);const n=D.scenarios.findIndex(s=>s.key===k);if(n>=0)start=n;}catch(e){}
-if(!openHash())pick(start);
+if(!openHash()){if(D.scenarios.length)pick(start);else pickControls(undefined,(D.controls||[]).length?"controls":"risks");}
 </script>
 </body>
 </html>

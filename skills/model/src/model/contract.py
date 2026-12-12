@@ -13,6 +13,8 @@ still has what the model is bound to read. This checks the construct, not the co
                                          the Step, Actor and Action columns (Target and
                                          Interface, if bound, are warnings)
     [markdown.mapping]                   if the section is there, its bound columns
+    [markdown.controls]                  if the section is there, its Control and
+                                         applies-to columns
     a pattern type, with --type          the H1 leads with the type's idSeries, and a
                                          declared pattern_type is that type
 
@@ -46,14 +48,15 @@ def _headers(body: str) -> list:
 
 
 def _missing(want: dict, headers: list) -> list:
-    """The bound column names missing from the best-matching header, or all of them."""
+    """The bound column names missing from the best-matching header, or all of them. A
+    column bound to alternatives, `Connection|Interface`, is present when any one is."""
     names = [str(v) for v in want.values() if v]
     if not headers:
         return names
     best = None
     for h in headers:
         low = {c.lower() for c in h}
-        miss = [n for n in names if n.lower() not in low]
+        miss = [n for n in names if not any(a.lower() in low for a in markdown._names(n))]
         if best is None or len(miss) < len(best):
             best = miss
     return best
@@ -147,6 +150,15 @@ def check(path, cfg, type_name: str = "") -> list:
         if miss:
             add("error", "contract_columns", f"the '{mp.section}' table has no "
                 f"{', '.join(repr(m) for m in miss)} column, which the binding reads")
+
+    for ct in (cfg.controls, cfg.risks):
+        bodies = [b for _lv, t, b in titles if ct.section and t == ct.section.strip().lower()]
+        if bodies:
+            want = {k: ct.columns[k] for k in ("id", "applies") if ct.columns.get(k)}
+            miss = _missing(want, [h for b in bodies for h in _headers(b)])
+            if miss:
+                add("error", "contract_columns", f"the '{ct.section}' table has no "
+                    f"{', '.join(repr(m) for m in miss)} column, which the binding reads")
 
     if type_name:
         t = cfg.pattern_types.get(type_name)

@@ -317,11 +317,11 @@ def report(cfg, skill_dir: str, skill: str = "model") -> tuple:
     # Catalogues carry their own checks in validate.load_catalogue; mirror the summary
     # here so `doctor` is a single place to look.
     from .validate import load_catalogue
-    ids, problems = load_catalogue(cfg)
+    ids, problems = load_catalogue(cfg, entity=None)
     for cat in cfg.catalogues:
         payload["catalogues"].append({
-            "path": cat.path, "column": cat.column, "resolved": cfg.resolve(cat.path),
-            "exists": os.path.exists(cfg.resolve(cat.path)),
+            "path": cat.path, "column": cat.column, "entity": cat.entity,
+            "resolved": cfg.resolve(cat.path), "exists": os.path.exists(cfg.resolve(cat.path)),
         })
     for cat, msg in problems:
         issues.append(Issue("error", cat.path, msg))

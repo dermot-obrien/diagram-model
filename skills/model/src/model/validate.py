@@ -12,9 +12,13 @@ following, or that a row was added to a table and never drawn.
 from __future__ import annotations
 
 import csv
+import html
 import os
+import re
 
 from .config import MAPPING_RELATIONSHIPS
+from .drawio import (boundary_port_label, boundary_port_number, composite_part_label, port_side,
+                     port_fill_shows_direction)
 from .schema import Model
 
 
@@ -39,20 +43,23 @@ def _add(out, cfg, rule, message, where=""):
         out.append(Finding(rule, sev, message, where))
 
 
-def load_catalogue(cfg):
+def load_catalogue(cfg, entity="node"):
     """Identifiers the project recognises, plus anything wrong with getting them.
 
-    Returns (ids, problems). A declared catalogue that cannot be read is a problem, not
-    an absence. Skipping it silently turns `not_in_catalogue` into a no-op precisely when
-    the configuration is wrong, which is the moment it most needs to speak up: a skill
-    installed into a repository with a different layout points at nothing, and a rule set
-    to `error` then passes everything.
+    Returns (ids, problems), from the catalogues listing `entity` ("node" or "control"),
+    or from every catalogue when `entity` is None. A declared catalogue that cannot be
+    read is a problem, not an absence. Skipping it silently turns `not_in_catalogue` into
+    a no-op precisely when the configuration is wrong, which is the moment it most needs
+    to speak up: a skill installed into a repository with a different layout points at
+    nothing, and a rule set to `error` then passes everything.
 
     Three ways it can be wrong, all of them silent before: the file is not there, the
     declared column is not in it, or the column is there and empty.
     """
     ids, problems = set(), []
     for cat in cfg.catalogues:
+        if entity is not None and cat.entity != entity:
+            continue
         p = cfg.resolve(cat.path)
         if not os.path.exists(p):
             problems.append((cat, f"catalogue not found: {p}"))
@@ -88,7 +95,7 @@ def catalogue_levels(cfg) -> dict:
     """
     out = {}
     for cat in cfg.catalogues:
-        if not cat.level:
+        if not cat.level or cat.entity != "node":
             continue
         p = cfg.resolve(cat.path)
         try:
@@ -157,6 +164,23 @@ def structural(m: Model, cfg) -> list:
              f"'{u['text']}' in {u['section']} matches no identifier rule, so the row "
              f"was not read{hint}", u["section"])
 
+    # Internal Connections are optional and only possible inside the optional parts section.
+    for ic in m.attrs.get("internal_connections", []):
+        composite = m.attrs.get("model", {}).get("kind") == "composite-structure"
+        if not ic["in_parts"]:
+            where = f"under '{ic['parent']}'" if ic["parent"] else "outside any section"
+            _add(out, cfg, "internal_connections",
+                 f"Internal Connections is {where}; it belongs only as a subsection of the parts "
+                 f"section (Internals, or Composition in a solution architecture), and is optional", "Internal Connections")
+        elif not composite:
+            _add(out, cfg, "internal_connections",
+                 "Internal Connections needs the parts section modelled as a composite structure "
+                 "(front matter model.kind: composite-structure); its table is not read", "Internal Connections")
+        elif not m.nodes:
+            _add(out, cfg, "internal_connections",
+                 "Internal Connections is present but the parts section lists no parts; remove it, "
+                 "or add the parts it connects", "Internal Connections")
+
     for n in m.nodes:
         if not n.id:
             _add(out, cfg, "node_missing_id", f"node '{n.label}' has no identifier")
@@ -179,7 +203,15 @@ def structural(m: Model, cfg) -> list:
                  f"shape id is '{mx}' but should be '{cfg.cell_id_for(n.id)}' for {n.id}, "
                  f"so duplication stays detectable", n.id)
 
-    ids = m.node_ids()
+    for cid, port in m.attrs.get("detached_ports", []):
+        _add(out, cfg, "port_detached",
+             f"port square {cid} ({port}) is not on its box (on the layer or in a group), so its "
+             f"lines end nowhere (model sync puts it back on the box it straddles)", cid)
+    for cid, what, have, _want_id, want in m.attrs.get("overlays_on_wrong_layer", []):
+        _add(out, cfg, "overlay_layer",
+             f"{cid} is a {what} on the '{have}' layer; it belongs on '{want}' (model sync moves it)", cid)
+
+    ids = m.node_ids() | {p["id"] for p in m.attrs.get("boundary_ports", [])}
     for e in m.edges:
         where = e.key
         if not e.id:
@@ -193,6 +225,8 @@ def structural(m: Model, cfg) -> list:
             if v not in ids:
                 _add(out, cfg, "edge_unknown_endpoint",
                      f"{role} '{v}' is not an identified node", where)
+
+    out += ports(m, cfg)
 
     for sc in m.scenarios:
         nums = [s.step for s in sc.steps]
@@ -215,6 +249,29 @@ def structural(m: Model, cfg) -> list:
                  f"step numbers are {uniq}; they must run contiguously from 1", sc.key)
         out += start_finish(m, sc, cfg)
 
+    return out
+
+
+def ports(m: Model, cfg) -> list:
+    """A port is provided or consumed, never both: a box's port named at the provider end
+    of one line and at the consumer end of another has been confused with another port.
+
+    In an edge table the source is the provider and the target the consumer; a table
+    that binds them the other way round is read the same way, so the rule follows the
+    table's roles, not the arrow's direction.
+    """
+    out, seen = [], {}
+    for e in m.edges:
+        for box, port, role in ((e.source, e.source_port, "source"),
+                                (e.target, e.target_port, "target")):
+            if box and port:
+                seen.setdefault((box, port), {}).setdefault(role, e.key)
+    for (box, port), roles in sorted(seen.items()):
+        if len(roles) > 1:
+            _add(out, cfg, "port_direction",
+                 f"{box} port {port} is at the source end of {roles['source']} and the "
+                 f"target end of {roles['target']}; a port is provided or required, not both",
+                 f"{box}.{port}")
     return out
 
 
@@ -244,7 +301,7 @@ def start_finish(m: Model, sc, cfg) -> list:
 
 def catalogue(m: Model, cfg) -> list:
     out = []
-    if not cfg.catalogues:
+    if not any(c.entity == "node" for c in cfg.catalogues):
         return out                      # none declared: there is nothing to check against
 
     known, problems = load_catalogue(cfg)
@@ -273,7 +330,8 @@ def mapping(m: Model, cfg) -> list:
     rows = m.attrs.get("mapping", [])
     locals_ = {n.id for n in m.nodes if cfg.is_local(n.id)}
     by_local = {}
-    known, _problems = load_catalogue(cfg) if cfg.catalogues else (set(), [])
+    known, _problems = (load_catalogue(cfg) if any(c.entity == "node" for c in cfg.catalogues)
+                        else (set(), []))
     drawn = m.node_ids()
     sec = cfg.mapping.section
 
@@ -339,16 +397,133 @@ def pattern_types(m: Model, cfg) -> list:
     return types_mod.findings(m, cfg)
 
 
+def controls(doc: Model, cfg, diagram: Model = None) -> list:
+    """The controls table, and with a diagram its badges: see controls.py."""
+    from . import controls as controls_mod
+    return controls_mod.findings(doc, cfg, diagram)
+
+
 def check(doc: Model, cfg, diagram: Model = None) -> list:
     """Every rule that applies to a document, and to its diagram when there is one."""
     findings = (structural(doc, cfg) + catalogue(doc, cfg) + mapping(doc, cfg)
-                + composition(doc, cfg) + links(doc, cfg) + pattern_types(doc, cfg))
+                + composition(doc, cfg) + links(doc, cfg) + pattern_types(doc, cfg)
+                + controls(doc, cfg, diagram))
     if diagram is not None:
         findings += [f for f in structural(diagram, cfg)
                      if f.rule in ("node_duplicate_id", "id_attr_mismatch",
                                    "edge_dangling", "edge_unknown_endpoint",
-                                   "step_endpoint_mismatch", "step_not_contiguous")]
+                                   "step_endpoint_mismatch", "step_not_contiguous",
+                                   "overlay_layer", "port_detached")]
         findings += agreement(doc, diagram, cfg)
+        if doc.attrs.get("model", {}).get("kind") == "composite-structure":
+            boundaries = diagram.attrs.get("composite_boundaries", [])
+            if len(boundaries) != 1:
+                _add(findings, cfg, "composite_boundary",
+                     f"expected one composite boundary, found {len(boundaries)}")
+            else:
+                boundary = boundaries[0]
+                boxes = diagram.attrs.get("composite_boxes", {})
+                outer = boxes.get(boundary)
+                geometry_valid = diagram.attrs.get("composite_geometry_valid", {})
+                if not diagram.attrs.get("composite_boundary_on_base", {}).get(boundary):
+                    _add(findings, cfg, "composite_boundary",
+                         "composite boundary must be a vertex on the structure layer")
+                if "swimlane" in diagram.attrs.get("composite_boundary_style", {}).get(boundary, "").split(";"):
+                    _add(findings, cfg, "composite_boundary", "composite boundary must be a simple box")
+                if (not geometry_valid.get(boundary) or outer is None
+                        or outer[2] <= 0 or outer[3] <= 0):
+                    _add(findings, cfg, "composite_boundary",
+                         "composite boundary must have positive width and height")
+                for n in diagram.nodes:
+                    box = boxes.get(n.attrs.get("mxcell_id"))
+                    if n.attrs.get("composite_parent") != boundary:
+                        _add(findings, cfg, "composite_part",
+                             f"{n.id} is not contained by the composite boundary", n.id)
+                    if "shape=component" in n.attrs.get("composite_style", "").split(";"):
+                        _add(findings, cfg, "composite_part",
+                             f"{n.id} is not drawn as a simple box", n.id)
+                    if (not geometry_valid.get(n.attrs.get("mxcell_id")) or outer is None
+                            or box is None or box[2] <= 0 or box[3] <= 0
+                            or (box[0] < outer[0] or box[1] < outer[1]
+                            or box[0] + box[2] > outer[0] + outer[2]
+                            or box[1] + box[3] > outer[1] + outer[3])):
+                        _add(findings, cfg, "composite_part",
+                             f"{n.id} is not geometrically inside the boundary", n.id)
+                    source = next((p for p in doc.nodes if p.id == n.id), None)
+                    if source:
+                        def text(label):
+                            label = re.sub(r"<br\s*/?>|</?(?:div|p)>", " ", label, flags=re.I)
+                            return " ".join(html.unescape(re.sub(r"<[^>]*>", "", label)).split())
+                        if text(n.attrs.get("composite_label", "")) != text(composite_part_label(source)):
+                            _add(findings, cfg, "composite_part",
+                                 f"{n.id} name or description disagrees with the document", n.id)
+            for nid in sorted(doc.node_ids() ^ diagram.node_ids()):
+                _add(findings, cfg, "composite_part",
+                     f"{nid} is not present on both the document and diagram", nid)
+            expected = doc.attrs.get("boundary_ports", [])
+            actual = diagram.attrs.get("boundary_ports", [])
+            label_cells = diagram.attrs.get("boundary_port_labels", [])
+            for side, ports in (("document", expected), ("diagram", actual)):
+                ids = [p["id"] for p in ports]
+                for ident in sorted({i for i in ids if ids.count(i) > 1}):
+                    _add(findings, cfg, "composite_port", f"{ident} is duplicated in the {side}", ident)
+            wanted = {p["id"]: p for p in expected}
+            found = {p["id"]: p for p in actual}
+            label_ids = [p["id"] for p in label_cells]
+            for ident in sorted({i for i in label_ids if label_ids.count(i) > 1}):
+                _add(findings, cfg, "composite_port", f"{ident} has duplicate labels", ident)
+            for ident in sorted(set(label_ids) - wanted.keys()):
+                _add(findings, cfg, "composite_port", f"{ident} has a label without a document port", ident)
+            labels = {p["id"]: p for p in label_cells}
+            for ident in sorted(wanted.keys() | found.keys()):
+                a, b = wanted.get(ident), found.get(ident)
+                if a is None or b is None:
+                    _add(findings, cfg, "composite_port", f"{ident} is not present on both sides", ident)
+                elif (a["direction"] not in ("provided", "required")
+                      or a["direction"] != b["direction"]
+                      or b["label"] != boundary_port_number(ident)
+                      or len(boundaries) != 1 or b["parent"] not in
+                      (boundaries[0], diagram.attrs.get("composite_base_id"))):
+                    _add(findings, cfg, "composite_port",
+                         f"{ident} direction, label or boundary disagrees", ident)
+                elif not port_fill_shows_direction(b.get("style"), a["direction"]):
+                    _add(findings, cfg, "composite_port",
+                         f"{ident} square should be {'dark' if a['direction'] == 'provided' else 'white'} "
+                         f"for a {a['direction']} port; run model sync", ident)
+                elif len(boundaries) == 1:
+                    port_box = diagram.attrs.get("composite_boxes", {}).get(b["mxcell_id"])
+                    outer_box = diagram.attrs.get("composite_boxes", {}).get(boundaries[0])
+                    valid = diagram.attrs.get("composite_geometry_valid", {}).get(b["mxcell_id"])
+                    side = b.get("side") or port_side(a["direction"])
+                    on_side = False
+                    if valid and port_box is not None and outer_box is not None:
+                        cx, cy = port_box[0] + port_box[2] / 2, port_box[1] + port_box[3] / 2
+                        ox, oy, ow, oh = outer_box
+                        if side in ("left", "right"):
+                            on_side = (abs(cx - (ox if side == "left" else ox + ow)) <= 1
+                                       and port_box[1] >= oy and port_box[1] + port_box[3] <= oy + oh)
+                        else:
+                            on_side = (abs(cy - (oy if side == "top" else oy + oh)) <= 1
+                                       and port_box[0] >= ox and port_box[0] + port_box[2] <= ox + ow)
+                    if (not on_side or port_box[2] <= 0 or port_box[3] <= 0
+                            or abs(port_box[2] - port_box[3]) > 1):
+                        _add(findings, cfg, "composite_port",
+                             f"{ident} is not positioned on its boundary side", ident)
+                label = labels.get(ident)
+                if a is not None and b is not None:
+                    label_box = diagram.attrs.get("composite_boxes", {}).get(label["mxcell_id"]) if label else None
+                    port_box = diagram.attrs.get("composite_boxes", {}).get(b["mxcell_id"])
+                    side = b.get("side") or port_side(a["direction"])
+
+                    def outside(lb, pb):
+                        return {"left": lb[0] + lb[2] <= pb[0], "right": lb[0] >= pb[0] + pb[2],
+                                "top": lb[1] + lb[3] <= pb[1], "bottom": lb[1] >= pb[1] + pb[3]}[side]
+                    if (not label or label["parent"] != b["mxcell_id"]
+                            or " ".join(label["label"].split()) != " ".join(boundary_port_label(a).split())
+                            or label_box is None or port_box is None
+                            or not outside(label_box, port_box)):
+                        _add(findings, cfg, "composite_port",
+                             f"{ident} adjacent label is missing, incorrect or on the wrong side", ident)
     return findings
 
 
@@ -379,6 +554,13 @@ def agreement(doc: Model, diagram: Model, cfg) -> list:
             _add(out, cfg, "step_endpoint_mismatch",
                  f"{e.id} is {e.source}->{e.target} in the document but "
                  f"{g.source}->{g.target} on the diagram", e.id)
+            continue
+        for end in ("source_port", "target_port"):
+            want, got = getattr(e, end), getattr(g, end)
+            if want != got:
+                _add(out, cfg, "port_mismatch",
+                     f"{e.id} {end.replace('_', ' ')} is '{want or '(none)'}' in the document "
+                     f"but '{got or '(none)'}' on the diagram; run model sync", e.id)
 
     # A participation step: the overlay arrow carries it as `uses`.
     g_scen = {s.key: {st.step: st for st in s.steps} for s in diagram.scenarios}
