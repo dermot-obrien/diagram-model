@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The palette: the colours a generated diagram is drawn in, by role.
+
+The skill's styles are written in house colours, one per role (HOUSE below). A palette
+gives each role the colour to draw it in. The skill ships a neutral palette in
+assets/palette.toml; a binding replaces any role in its [palette] table, directly or
+through `file`, a palette file of its own beside the binding, so an organisation keeps
+its brand colours in its own repository and the skill carries none.
+
+Every file the skill writes (draw.io, the views, the walkthrough) is passed through
+`apply`, which maps each house colour to its role's palette colour. A diagram read back
+for sync or restyle is passed through `to_house` first, so the skill recognises the
+styles it generated whatever palette drew them.
+"""
+from __future__ import annotations
+
+import os
+import re
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python < 3.11
+    tomllib = None
+
+# role: the house colour the skill's styles are written in.
+HOUSE = {
+    "accent": "#002F6B",          # connections, port squares, a composite's boundary
+    "primary_fill": "#E0EFF2",    # a runtime or local box, a composite's part
+    "primary_stroke": "#0B909F",
+    "secondary_fill": "#FFF4E5",  # a chosen product (physical) or a role awaiting one (logical)
+    "secondary_stroke": "#ED6B06",
+    "flow": "#0F766E",            # a composite's internal connections
+    "region": "#B4A5E0",          # a participating pattern's outline
+    "risk": "#C25B54",            # risk badges and scenario flows
+    "alert": "#DC2626",           # a badge that needs attention
+    "highlight": "#D6453D",       # the walkthrough's arrows and step badges
+}
+ROLES = tuple(HOUSE)
+HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
+DEFAULT_FILE = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..",
+                                             "assets", "palette.toml"))
+
+
+def _read(path: str) -> dict:
+    if tomllib is None:
+        raise SystemExit("  ! reading a palette file needs Python 3.11 or newer (tomllib)")
+    try:
+        with open(path, "rb") as fh:
+            raw = tomllib.load(fh)
+    except FileNotFoundError:
+        raise SystemExit(f"  ! palette file {path} not found")
+    except tomllib.TOMLDecodeError as ex:
+        raise SystemExit(f"  ! {path} is not valid TOML: {ex}")
+    return raw.get("palette", raw)
+
+
+def _check(where: str, table: dict) -> dict:
+    out = {}
+    for role, colour in (table or {}).items():
+        if role == "file":
+            continue
+        if role not in HOUSE:
+            raise SystemExit(f"  ! {where}: [palette] {role} is not a role; the roles are "
+                             f"{', '.join(ROLES)}")
+        if not HEX.match(str(colour)):
+            raise SystemExit(f"  ! {where}: [palette] {role} = {colour!r}; expected #RRGGBB")
+        out[role] = str(colour).upper()
+    return out
+
+
+def default() -> dict:
+    """The skill's own palette: every role, from assets/palette.toml."""
+    pal = dict(HOUSE)
+    if os.path.exists(DEFAULT_FILE):
+        pal.update(_check(DEFAULT_FILE, _read(DEFAULT_FILE)))
+    return pal
+
+
+def resolve(table: dict | None, root: str = "", where: str = "binding") -> dict:
+    """The palette a binding draws in: the skill's default, then the binding's `file`,
+    then the roles its [palette] table sets."""
+    pal = default()
+    table = table or {}
+    if table.get("file"):
+        path = os.path.join(root or ".", str(table["file"]))
+        pal.update(_check(path, _read(path)))
+    pal.update(_check(where, table))
+    return pal
+
+
+def _mapping(pal: dict, reverse: bool = False) -> dict:
+    pairs = {HOUSE[r].upper(): (pal or {}).get(r, HOUSE[r]).upper() for r in ROLES}
+    pairs = {h: p for h, p in pairs.items() if h != p}
+    if reverse:
+        back = {}
+        for h, p in pairs.items():
+            back.setdefault(p, h)
+        return back
+    return pairs
+
+
+def _swap(text: str, mapping: dict) -> str:
+    if not mapping or not text:
+        return text
+    pattern = re.compile("|".join(re.escape(k) for k in mapping), re.IGNORECASE)
+    return pattern.sub(lambda m: mapping[m.group(0).upper()], text)
+
+
+def apply(text: str, pal: dict | None) -> str:
+    """`text` with each house colour replaced by its role's colour in `pal`."""
+    return _swap(text, _mapping(pal))
+
+
+def to_house(text: str, pal: dict | None) -> str:
+    """The inverse of `apply`, so styles drawn in `pal` compare equal to the house styles."""
+    return _swap(text, _mapping(pal, reverse=True))
+
+
+def collisions(pal: dict) -> list:
+    """Roles drawn in the same colour, which restyle cannot then tell apart."""
+    seen, out = {}, []
+    for r in ROLES:
+        c = pal.get(r, HOUSE[r]).upper()
+        if c in seen and c != HOUSE[r].upper():
+            out.append((seen[c], r, c))
+        seen.setdefault(c, r)
+    return out
+
+
+def tree_apply(root, pal, inverse: bool = False) -> None:
+    """Map the colours in every style and background of a parsed draw.io tree in place."""
+    fn = to_house if inverse else apply
+    if not _mapping(pal, reverse=inverse):
+        return
+    for el in root.iter():
+        for attr in ("style", "background"):
+            v = el.get(attr)
+            if v:
+                el.set(attr, fn(v, pal))

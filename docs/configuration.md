@@ -176,6 +176,30 @@ doc_not_in_diagram = "error"
 
 [Troubleshooting](troubleshooting.md#rules) says what each one means and how to fix it.
 
+## [palette]
+
+The colour of each role the house style is drawn in. Unset, a role takes the skill's neutral default from `skills/model/assets/palette.toml`. Every value is `#RRGGBB`; an unknown role or a bad colour stops the run.
+
+| Key | Draws | Default |
+|---|---|---|
+| `file` | A palette file in the same form, relative to the binding; its roles apply first | none |
+| `accent` | Connections, port squares, a composite's boundary | `#2F3B4C` |
+| `primary_fill`, `primary_stroke` | A runtime or local box, a composite's part | `#EEF1F4`, `#55606E` |
+| `secondary_fill`, `secondary_stroke` | A physical box, and a logical box dashed | `#FAFAFA`, `#8A939F` |
+| `flow` | A composite's internal connections | `#3E4C5E` |
+| `region` | A participating pattern's outline | `#A7AEB8` |
+| `risk` | Risk badges and scenario flows | `#C25B54` |
+| `alert` | A badge that needs attention | `#DC2626` |
+| `highlight` | The walkthrough's arrows and step badges | `#D6453D` |
+
+```toml
+[palette]
+file = "brand-palette.toml"
+accent = "#1B365D"
+```
+
+[House style](../skills/model/references/house-style.md#the-palette) says how the palette reaches each output.
+
 ## [style]
 
 draw.io style strings for what `emit` and `sync` draw. Each replaces the default whole.

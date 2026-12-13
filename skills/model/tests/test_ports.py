@@ -16,6 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "src"))
 
 from model import config, drawio, markdown, sync, validate  # noqa: E402
+from model import palette
 
 BINDINGS = textwrap.dedent("""\
     bindingsVersion = "1.0"
@@ -299,7 +300,7 @@ class Ports(unittest.TestCase):
         self.assertNotIn("port_of=", text)
         cells = self._cells(out)
         self.assertEqual(cells["IF-01"][1].get("source"), "ABB-024-port-I3")
-        self.assertEqual(cells["ABB-024-port-I3"][1].get("style"), drawio.PROVIDED_PORT_END_STYLE)
+        self.assertEqual(cells["ABB-024-port-I3"][1].get("style"), palette.apply(drawio.PROVIDED_PORT_END_STYLE, self.cfg.palette))
 
     def test_renaming_a_box_keeps_its_ports(self):
         out = os.path.join(self.dir, "components.drawio")

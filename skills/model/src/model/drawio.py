@@ -1325,8 +1325,10 @@ def write(m: Model, path, cfg, style=None) -> None:
     out.append("    </mxGraphModel>")
     out.append("  </diagram>")
     out.append("</mxfile>")
+    from . import palette as palette_mod
+    text = palette_mod.apply("\n".join(out) + "\n", getattr(cfg, "palette", None))
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write("\n".join(out) + "\n")
+        fh.write(text)
 
 
 def layer_names(path) -> list:

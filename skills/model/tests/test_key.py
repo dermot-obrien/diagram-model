@@ -17,6 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "src"))
 
 from model import config, drawio, markdown, sync  # noqa: E402
+from model import palette
 
 BINDINGS = textwrap.dedent("""\
     bindingsVersion = "1.0"
@@ -154,15 +155,15 @@ class Key(unittest.TestCase):
         tree.write(self.out, encoding="utf-8")
         sync.restyle(self.m, self.out, self.cfg)
         c = cells(self.out)
-        self.assertIn("fillColor=#FFF4E5", c["SBB-018.2"][1].get("style"))
+        self.assertIn(palette.apply("fillColor=#FFF4E5", self.cfg.palette), c["SBB-018.2"][1].get("style"))
         self.assertIn("fillColor=#123456", c["ABB-024"][1].get("style"), "a hand style is kept")
         edge = next(v for k, v in c.items() if v[0].get("iface_id") == "IF-01" and not v[0].get("scenario"))
-        self.assertIn("strokeColor=#002F6B", edge[1].get("style"))
+        self.assertIn(palette.apply("strokeColor=#002F6B", self.cfg.palette), edge[1].get("style"))
         self.assertIn("exitX=0", edge[1].get("style"), "routing is kept")
         self.assertIn("edgeStyle=orthogonalEdgeStyle", edge[1].get("style"))
         sync.restyle(self.m, self.out, self.cfg, force=True)
         s = cells(self.out)["ABB-024"][1].get("style")
-        self.assertIn("fillColor=#FFF4E5", s)
+        self.assertIn(palette.apply("fillColor=#FFF4E5", self.cfg.palette), s)
         self.assertIn("container=1", s, "only visual keys change")
 
 

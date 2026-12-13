@@ -5,7 +5,7 @@ license: CC-BY-4.0 AND Apache-2.0. Content under CC BY 4.0, code under Apache-2.
 compatibility: Python 3.9 or newer; Python 3.11 or newer to read a binding file. Rendering needs draw.io desktop installed (the installed build, not the portable exe). Reading YAML needs PyYAML; writing YAML needs nothing.
 metadata:
   last_modified: "2026-12-06"
-  version: "0.12.0"
+  version: "0.13.0"
   homepage: https://github.com/dermot-obrien/diagram-model
   x-skill-requires: ""
   x-derived-from: "https://github.com/dermot-obrien/ai-assisted-work/tree/ac5c7ecfc3f7872737b5760906350efaa4441470/skills/model"
@@ -121,7 +121,7 @@ Overlay arrows point at the real structure shapes. That makes the overlay part o
 3. Open the result and arrange it. Generated layout is a mechanical grid: every box and arrow is present and correctly identified, but the routing will overlap and the labels will collide. Arranging it is the author's job.
 4. Re-run `validate <doc> --against <drawio>` after any edit to either side.
 
-A generated diagram labels catalogued boxes with their identifiers (`label_ids`), draws the house style, and adds a one-row `KEY` panel. `restyle` brings generated styles to `[style]` without moving anything. Read [references/house-style.md](references/house-style.md).
+A generated diagram labels catalogued boxes with their identifiers (`label_ids`), draws the house style in the binding's palette (neutral by default; `[palette]` sets each colour role, or points `file` at the organisation's own palette), and adds a one-row `KEY` panel. `restyle` brings generated styles to `[style]` and `[palette]` without moving anything. Read [references/house-style.md](references/house-style.md).
 
 ### Checking a diagram against its document
 

@@ -15,6 +15,8 @@ import os
 import re
 from dataclasses import dataclass, field
 
+from . import palette as palette_mod
+
 try:
     import tomllib
 except ModuleNotFoundError:                      # Python < 3.11
@@ -384,6 +386,8 @@ class Config:
     rules: dict = field(default_factory=lambda: dict(DEFAULT_RULES))
     # draw.io styling, passed through to the writer
     style: dict = field(default_factory=dict)
+    # The colour of each role a generated diagram is drawn in (palette.py).
+    palette: dict = field(default_factory=lambda: palette_mod.default())
     # Bindings for other skills in the suite, as declared sections. Untouched by this
     # skill; `model doctor` reports them and each skill reads its own.
     suite: dict = field(default_factory=dict)
@@ -675,4 +679,5 @@ def load(path: str | None, near: str | None = None) -> Config:
                                   locate=str(r.get("locate", "") or ""), target=target))
 
     cfg.style = raw.get("style", {})
+    cfg.palette = palette_mod.resolve(raw.get("palette", {}), cfg.root, path)
     return cfg
