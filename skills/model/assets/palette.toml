@@ -6,9 +6,9 @@
 
 [palette]
 accent = "#2F3B4C"          # connections, port squares, a composite's boundary
-primary_fill = "#EEF1F4"    # a runtime or local box, a composite's part
+primary_fill = "#E4E9EF"    # a runtime or local box, a composite's part
 primary_stroke = "#55606E"
-secondary_fill = "#FAFAFA"  # a chosen product (physical), or a role awaiting one (logical, dashed)
+secondary_fill = "#FCFCFD"  # a chosen product (physical), or a role awaiting one (logical, dashed)
 secondary_stroke = "#8A939F"
 flow = "#3E4C5E"            # a composite's internal connections
 region = "#A7AEB8"          # a participating pattern's outline

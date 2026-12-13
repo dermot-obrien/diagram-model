@@ -184,8 +184,8 @@ The colour of each role the house style is drawn in. Unset, a role takes the ski
 |---|---|---|
 | `file` | A palette file in the same form, relative to the binding; its roles apply first | none |
 | `accent` | Connections, port squares, a composite's boundary | `#2F3B4C` |
-| `primary_fill`, `primary_stroke` | A runtime or local box, a composite's part | `#EEF1F4`, `#55606E` |
-| `secondary_fill`, `secondary_stroke` | A physical box, and a logical box dashed | `#FAFAFA`, `#8A939F` |
+| `primary_fill`, `primary_stroke` | A runtime or local box, a composite's part | `#E4E9EF`, `#55606E` |
+| `secondary_fill`, `secondary_stroke` | A physical box, and a logical box dashed | `#FCFCFD`, `#8A939F` |
 | `flow` | A composite's internal connections | `#3E4C5E` |
 | `region` | A participating pattern's outline | `#A7AEB8` |
 | `risk` | Risk badges and scenario flows | `#C25B54` |

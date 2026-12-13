@@ -85,6 +85,9 @@ def resolve(table: dict | None, root: str = "", where: str = "binding") -> dict:
         path = os.path.join(root or ".", str(table["file"]))
         pal.update(_check(path, _read(path)))
     pal.update(_check(where, table))
+    for role, other, colour in collisions(pal):
+        raise SystemExit(f"  ! {where}: [palette] {role} = {colour} is also {other}; a diagram "
+                         f"read back could not tell them apart. Give {role} a colour of its own.")
     return pal
 
 
@@ -135,13 +138,21 @@ def to_house(text: str, pal: dict | None) -> str:
     return _swap(text, _mapping(pal, reverse=True))
 
 
+# Colours the skill's styles use that no role owns: text, panels, the page, greys. A role
+# drawn in one of these could not be told apart from it when a diagram is read back.
+FIXED = ("#FFFFFF", "#000000", "#1F2A3D", "#1F2A37", "#202A36", "#334155", "#3A4654",
+         "#5A5A5A", "#64748B", "#94A3B8", "#DEDEDE", "#F1F5F9", "#F8FAFC")
+
+
 def collisions(pal: dict) -> list:
-    """Roles drawn in the same colour, which restyle cannot then tell apart."""
-    seen, out = {}, []
+    """(role, other, colour) for each role drawn in the colour of another role or of a
+    colour no role owns, which a diagram read back could not then tell apart."""
+    seen = {c: f"fixed {c}" for c in FIXED}
+    out = []
     for r in ROLES:
         c = pal.get(r, HOUSE[r]).upper()
-        if c in seen and c != HOUSE[r].upper():
-            out.append((seen[c], r, c))
+        if c != HOUSE[r].upper() and c in seen:
+            out.append((r, seen[c], c))
         seen.setdefault(c, r)
     return out
 

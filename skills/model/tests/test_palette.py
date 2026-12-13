@@ -52,6 +52,12 @@ class Palette(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 config.load(path)
 
+    def test_a_role_in_a_colour_the_skill_already_uses_stops_the_run(self):
+        for body in ('[palette]\nsecondary_fill = "#FFFFFF"\n', '[palette]\naccent = "#123456"\nflow = "#123456"\n'):
+            path = _write(self.tmp, "model.toml", 'bindingsVersion = "1.0"\n' + body)
+            with self.assertRaises(SystemExit):
+                config.load(path)
+
     def test_apply_and_to_house_are_inverse(self):
         pal = palette.default()
         style = "fillColor=#E0EFF2;strokeColor=#0b909f;fontColor=#1F2A3D;"
