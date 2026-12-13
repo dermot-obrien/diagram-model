@@ -61,6 +61,22 @@ class Palette(unittest.TestCase):
         self.assertIn("#1F2A3D", drawn, "a colour no role owns is left alone")
         self.assertEqual(palette.to_house(drawn, pal).upper(), style.upper())
 
+    def test_a_style_names_a_role_and_the_palette_draws_it(self):
+        path = _write(self.tmp, "model.toml", """
+            bindingsVersion = "1.0"
+            [palette]
+            primary_fill = "#123456"
+            [style]
+            node_group_runtime = "rounded=1;fillColor={primary_fill};strokeColor=#ABCDEF;"
+            """)
+        cfg = config.load(path)
+        drawn = palette.apply(cfg.style["node_group_runtime"], cfg.palette)
+        self.assertIn("fillColor=#123456", drawn)
+        self.assertIn("strokeColor=#ABCDEF", drawn, "a colour written out stays fixed")
+        bad = _write(self.tmp, "bad.toml", 'bindingsVersion = "1.0"\n[style]\nnode = "fillColor={navy};"\n')
+        with self.assertRaises(SystemExit):
+            config.load(bad)
+
     def test_the_house_palette_changes_nothing(self):
         style = "fillColor=#E0EFF2;strokeColor=#002F6B;"
         self.assertEqual(palette.apply(style, dict(palette.HOUSE)), style)

@@ -198,7 +198,7 @@ file = "brand-palette.toml"
 accent = "#1B365D"
 ```
 
-[House style](../skills/model/references/house-style.md#the-palette) says how the palette reaches each output.
+A `[style]` string may name a role in braces, `fillColor={primary_fill};strokeColor={primary_stroke};`, so a style a binding adds, such as `node_group_<group>`, follows the palette too. [House style](../skills/model/references/house-style.md#the-palette) says how the palette reaches each output.
 
 ## [style]
 

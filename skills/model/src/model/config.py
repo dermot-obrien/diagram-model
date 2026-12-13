@@ -678,6 +678,6 @@ def load(path: str | None, near: str | None = None) -> Config:
         cfg.links.append(LinkRule(match=str(r["match"]), href=str(r["href"]),
                                   locate=str(r.get("locate", "") or ""), target=target))
 
-    cfg.style = raw.get("style", {})
+    cfg.style = palette_mod.style_roles(raw.get("style", {}), path)
     cfg.palette = palette_mod.resolve(raw.get("palette", {}), cfg.root, path)
     return cfg

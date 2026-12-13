@@ -88,6 +88,25 @@ def resolve(table: dict | None, root: str = "", where: str = "binding") -> dict:
     return pal
 
 
+ROLE_TOKEN = re.compile(r"\{([a-z_]+)\}")
+
+
+def style_roles(style: dict, where: str = "binding") -> dict:
+    """[style] with each `{role}` placeholder written as that role's house colour, so the
+    palette draws it: `fillColor={primary_fill}` follows the palette, a hex stays fixed."""
+    def one(value):
+        if not isinstance(value, str):
+            return value
+
+        def role(m):
+            if m.group(1) not in HOUSE:
+                raise SystemExit(f"  ! {where}: [style] names {{{m.group(1)}}}, which is not a "
+                                 f"palette role; the roles are {', '.join(ROLES)}")
+            return HOUSE[m.group(1)]
+        return ROLE_TOKEN.sub(role, value)
+    return {k: one(v) for k, v in (style or {}).items()}
+
+
 def _mapping(pal: dict, reverse: bool = False) -> dict:
     pairs = {HOUSE[r].upper(): (pal or {}).get(r, HOUSE[r]).upper() for r in ROLES}
     pairs = {h: p for h, p in pairs.items() if h != p}

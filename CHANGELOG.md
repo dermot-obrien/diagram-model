@@ -8,7 +8,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Semanti
 
 ### Added
 
-- A palette. The house style is drawn in colour roles (`accent`, `primary_fill`, `primary_stroke`, `secondary_fill`, `secondary_stroke`, `flow`, `region`, `risk`, `alert`, `highlight`), and the skill ships a neutral palette in `assets/palette.toml`. A binding's `[palette]` sets any role, directly or through `file`, a palette of its own beside the binding, so an organisation's colours live in its own repository. `emit`, `sync`, `restyle`, `controls-view`, `risks-view` and `animate` all draw in it, and `animate --accent` defaults to the `highlight` role.
+- A palette. The house style is drawn in colour roles (`accent`, `primary_fill`, `primary_stroke`, `secondary_fill`, `secondary_stroke`, `flow`, `region`, `risk`, `alert`, `highlight`), and the skill ships a neutral palette in `assets/palette.toml`. A binding's `[palette]` sets any role, directly or through `file`, a palette of its own beside the binding, so an organisation's colours live in its own repository. `emit`, `sync`, `restyle`, `controls-view`, `risks-view` and `animate` all draw in it, and `animate --accent` defaults to the `highlight` role. A `[style]` string may name a role in braces, `fillColor={primary_fill}`, so a style the binding adds follows the palette.
 
 ### Changed
 

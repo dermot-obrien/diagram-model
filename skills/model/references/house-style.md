@@ -31,7 +31,7 @@ accent = "#1B365D"            # optional: a role set here wins over the file
 | `alert` | A badge that needs attention |
 | `highlight` | The walkthrough's arrows and step badges, unless `animate --accent` is given |
 
-`emit`, `sync`, `restyle`, the views and `animate` all draw in the palette. A diagram drawn in the house colours, or in the palette in force when it was last written, takes the current palette at its next `sync` or `restyle`; a colour no role owns is left as the author drew it. A `[style]` string that writes a colour the skill's own styles use is drawn in that role's palette colour too. Give two roles the same colour and `restyle` can no longer tell their boxes apart; keep them distinct.
+`emit`, `sync`, `restyle`, the views and `animate` all draw in the palette. A diagram drawn in the house colours, or in the palette in force when it was last written, takes the current palette at its next `sync` or `restyle`; a colour no role owns is left as the author drew it. A `[style]` string may name a role, `fillColor={primary_fill}`, and is then drawn in the palette; a colour written out as `#RRGGBB` stays as written, unless it is one of the skill's own house colours, which is drawn in its role's palette colour. Give two roles the same colour and `restyle` can no longer tell their boxes apart; keep them distinct.
 
 Keep a repository standalone by giving it its own palette file rather than pointing at another repository's: a catalogue's binding names its organisation's palette, and an example in a skill repository names the palette that repository ships.
 
