@@ -381,7 +381,8 @@ def key_cells(m, cfg, x, y, style=None, levels=None, ports=None, regions=False) 
         if lvl.startswith("group:"):
             g = lvl[6:]
             if g.endswith(":logical"):
-                return style.get("key_logical", KEY_LABELS["logical"])
+                return (style.get(f"key_group_{group_key(g[:-len(':logical')])}_logical")
+                        or style.get("key_logical", KEY_LABELS["logical"]))
             return style.get(f"key_group_{group_key(g)}", g)
         return style.get(f"key_{lvl or 'other'}", KEY_LABELS.get(lvl, lvl))
     entries, shown = [], set()
