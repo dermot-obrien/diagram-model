@@ -515,6 +515,7 @@ def controls_view(doc_path, cfg, out=None, image=None, drawio_bin=None, force=Fa
     out = out or (risks_out(diagram_path) if risky else controls_out(diagram_path))
     data = build(doc_path, cfg, image=image, drawio_bin=drawio_bin, force=force,
                  render_mode=render_mode, out=out)
+    data["_palette"] = cfg.palette
     items = data["risks"] if risky else data["controls"]
     if not items:
         raise AnimateError(f"  ! {doc_path} has no {kind}s to draw")
@@ -646,6 +647,8 @@ def controls_view(doc_path, cfg, out=None, image=None, drawio_bin=None, force=Fa
 def _write_view(data, out, parts, out_parts, TW, TH, W, H, risky, diagram_path, spec,
                 items, boxes, tray, drawio_mod):
     """Write a composed controls or risks view and its render record."""
+    from . import palette as palette_mod
+    pal = data.pop("_palette", None)
     img = data["image"]
     # A badge the diagram places past the structure view's edge, such as one above a port
     # on the top of the boundary, widens the canvas rather than being cut off.
@@ -663,7 +666,7 @@ def _write_view(data, out, parts, out_parts, TW, TH, W, H, risky, diagram_path, 
            + "".join(parts) + "".join(out_parts).replace("__TH__", f"{TH + Y0:.0f}") + "</svg>\n")
     os.makedirs(os.path.dirname(os.path.abspath(out)) or ".", exist_ok=True)
     with open(out, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(svg)
+        fh.write(palette_mod.apply(svg, pal))
     base = drawio_mod.layer_names(diagram_path)[:1]
     render.write_record(diagram_path, out, base + [spec.layer],
                         by="model risks-view" if risky else "model controls-view")
@@ -678,7 +681,10 @@ def default_out(doc_path):
     return os.path.join(os.path.dirname(doc_path), name)
 
 
-def write(data, out, accent=DEFAULT_ACCENT, interval=3.2):
+def write(data, out, accent=None, interval=3.2, palette=None):
+    """Write the walkthrough. `accent` defaults to the palette's highlight role."""
+    from . import palette as palette_mod
+    accent = accent or (palette or {}).get("highlight") or DEFAULT_ACCENT
     if not re.fullmatch(r"#[0-9A-Fa-f]{6}", accent or ""):
         raise AnimateError(f"  ! --accent must be a #RRGGBB colour, not {accent!r}")
     img = data.pop("image")
@@ -695,7 +701,7 @@ def write(data, out, accent=DEFAULT_ACCENT, interval=3.2):
             .replace("__INTERVAL__", str(int(interval * 1000))))
     os.makedirs(os.path.dirname(os.path.abspath(out)) or ".", exist_ok=True)
     with open(out, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(html)
+        fh.write(palette_mod.apply(html, palette))
     return {"path": os.path.abspath(out), "bytes": os.path.getsize(out),
             "scenarios": {s["key"]: len(s["steps"]) for s in data["scenarios"]},
             "controls": len(data.get("controls") or []),

@@ -393,7 +393,7 @@ def cmd_animate(a) -> int:
                                  drawio_bin=a.drawio_bin, force=a.force, render_mode=a.render,
                                  out=a.out)
         r = animate_mod.write(data, a.out or animate_mod.default_out(a.doc),
-                              accent=a.accent, interval=a.interval)
+                              accent=a.accent, interval=a.interval, palette=cfg.palette)
     except animate_mod.AnimateError as e:
         return _err(str(e), 1)
     except SystemExit as e:                      # draw.io missing or failed
@@ -582,7 +582,7 @@ def build_parser():
     an.add_argument("--render", default="auto", choices=animate_mod.RENDER_MODES,
                     help="auto (default): use the current view beside the diagram, else render one "
                          "if draw.io is installed; never: the current view or fail; always: render")
-    an.add_argument("--accent", default=animate_mod.DEFAULT_ACCENT, help="#RRGGBB for arrows and badges")
+    an.add_argument("--accent", default=None, help="#RRGGBB for arrows and badges (default: the palette's highlight role)")
     an.add_argument("--interval", type=float, default=3.2, help="seconds per step when playing")
     an.add_argument("--force", action="store_true", help="animate even if validation reports errors")
     an.add_argument("--drawio-bin", help="path to the draw.io executable")

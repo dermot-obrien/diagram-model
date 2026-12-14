@@ -4,6 +4,17 @@
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Semantic versions, with the contract defined as: MAJOR for a changed skill `name`, a removed command, a changed CLI interface or a changed model schema; MINOR for new commands, adapters or rules; PATCH for wording and fixes.
 
+## [0.13.0] - 2026-12-13
+
+### Added
+
+- A palette. The house style is drawn in colour roles (`accent`, `primary_fill`, `primary_stroke`, `secondary_fill`, `secondary_stroke`, `flow`, `region`, `risk`, `alert`, `highlight`), and the skill ships a neutral palette in `assets/palette.toml`. A binding's `[palette]` sets any role, directly or through `file`, a palette of its own beside the binding, so an organisation's colours live in its own repository. `emit`, `sync`, `restyle`, `controls-view`, `risks-view` and `animate` all draw in it, and `animate --accent` defaults to the `highlight` role. A `[style]` string may name a role in braces, `fillColor={primary_fill}`, so a style the binding adds follows the palette.
+- `[style] key_group_<group>_logical` names a group's dashed variant in the key, so two groups' logical boxes are not both labelled `key_logical`.
+
+### Changed
+
+- The default colours are neutral greys in place of teal, orange and navy. A diagram drawn in the earlier colours takes the palette at its next `sync` or `restyle`. To keep the earlier look, set the roles to their earlier colours in `[palette]`: `accent = "#002F6B"`, `primary_fill = "#E0EFF2"`, `primary_stroke = "#0B909F"`, `secondary_fill = "#FFF4E5"`, `secondary_stroke = "#ED6B06"`, `flow = "#0F766E"`, `region = "#B4A5E0"`.
+
 ## [0.12.0] - 2026-12-12
 
 ### Added

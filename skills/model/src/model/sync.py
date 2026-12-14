@@ -27,6 +27,7 @@ import copy
 import re
 import xml.etree.ElementTree as ET
 
+from . import palette as palette_mod
 from .drawio import (REGIONS_LAYER, REGIONS_LAYER_ID, overlays_on_wrong_layer, REGION_STYLE, regions, region_cell_id,
                      participant_names, uses_label, link_attrs, node_label, box_style,
                      key_cells, KEY_ATTR, KEY_GAP, edge_style, style_value, STYLE_DEFAULTS)
@@ -326,6 +327,7 @@ def sync(doc, path, cfg, prune=False, dry_run=False, adopt=False) -> list:
     model without losing its layout.
     """
     tree = ET.parse(path)
+    palette_mod.tree_apply(tree.getroot(), cfg.palette, inverse=True)
     page_dir = os.path.dirname(os.path.abspath(path))
     mxfile = tree.getroot()
     diagrams = mxfile.findall("diagram")
@@ -691,6 +693,7 @@ def sync(doc, path, cfg, prune=False, dry_run=False, adopt=False) -> list:
 
     if not dry_run:
         mxfile.set("compressed", "false")
+        palette_mod.tree_apply(tree.getroot(), cfg.palette)
         tree.write(path, encoding="utf-8", xml_declaration=False)
         # ElementTree writes one long line; a trailing newline keeps git happy.
         with open(path, "a", encoding="utf-8") as fh:
@@ -1742,6 +1745,7 @@ def rename(doc_path, drawio_path, old, new, cfg, dry_run=False) -> list:
 
     if drawio_path:
         tree = ET.parse(drawio_path)
+        palette_mod.tree_apply(tree.getroot(), cfg.palette, inverse=True)
         page = tree.getroot().find("diagram")
         gm = page.find("mxGraphModel") if page is not None else None
         if gm is None:
@@ -1788,6 +1792,7 @@ def rename(doc_path, drawio_path, old, new, cfg, dry_run=False) -> list:
                 _rename_cell(root, cid, target)
         changes.append(Change("rename", "shape", old, f"-> {new}, {hits} shape(s)"))
         if not dry_run:
+            palette_mod.tree_apply(tree.getroot(), cfg.palette)
             tree.write(drawio_path, encoding="utf-8", xml_declaration=False)
             with open(drawio_path, "a", encoding="utf-8") as fh:
                 fh.write("\n")
@@ -1845,6 +1850,7 @@ def restyle(doc, path, cfg, force=False, dry_run=False) -> list:
     from .drawio import PORT_STYLE, REGION_STYLE as REGION
     from .validate import catalogue_levels
     tree = ET.parse(path)
+    palette_mod.tree_apply(tree.getroot(), cfg.palette, inverse=True)
     gm = tree.getroot().find("diagram").find("mxGraphModel")
     root = gm.find("root")
     changes = []
@@ -1896,6 +1902,7 @@ def restyle(doc, path, cfg, force=False, dry_run=False) -> list:
             if not dry_run:
                 mx.set("style", new)
     if not dry_run and changes:
+        palette_mod.tree_apply(tree.getroot(), cfg.palette)
         tree.write(path, encoding="utf-8", xml_declaration=False)
         with open(path, "a", encoding="utf-8") as fh:
             fh.write("\n")
