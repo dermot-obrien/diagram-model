@@ -12,7 +12,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Semanti
 - `delivery-view` composes the delivery view without draw.io: every increment, one period's with `--period`, or the plateau at a period's end with `--by`. `scan` lists `<stem>-delivery.svg`.
 - `placements` takes a `lane`: controls along a box's foot, risks down its right side, delivery down its left side.
 
-
+## [0.13.0] - 2026-12-13
 
 ### Added
 
