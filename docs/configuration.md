@@ -130,6 +130,28 @@ section = "Mappings"
 columns = { maps_to = "Catalogue entry" }
 ```
 
+## [markdown.delivery]
+
+The delivery increments that move what the diagram draws, drawn as marks on a Delivery layer of their own, beside the Controls and Risks layers. `[markdown.controls]` and `[markdown.risks]` take the same keys; see the model skill's `references/controls.md` and `references/risks.md`.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `section` | string | `"Delivery"` | The heading the table sits under |
+| `id_pattern` | regex string | `'CI-[0-9]{3}'` | A catalogued increment |
+| `local_pattern` | regex string | `'LD-[0-9]{2,3}'` | An increment local to the document |
+| `columns` | inline table | `{ id = "Increment", name = "What it moves\|Description", applies = "Moves\|Applies To", capability = "Capability", period = "Period" }` | Merged over the default. `applies` names the boxes and lines an increment changes; an increment naming none, or a table with no such column, moves the whole design and is drawn in the tray. `capability` and `period` are kept as text, and the period is what `delivery-view` filters on |
+| `layer` | string | `"Delivery"` | The draw.io layer the marks go on |
+| `id_attr`, `local_attr` | string | `"increment_id"`, `"local_increment_id"` | The draw.io attribute holding a mark's id |
+| `label_strip`, `status_styles` | | | As for controls |
+
+A table none of whose rows leads with an id, such as one that says `none yet`, is not read, so no layer is drawn. A catalogue with `entity = "delivery"` vouches for catalogued increment ids (`delivery_not_in_catalogue`).
+
+```toml
+[markdown.delivery]
+section = "Delivery"
+columns = { applies = "Building blocks" }
+```
+
 ## [[catalogues]]
 
 CSV files of identifiers the workspace recognises. Declaring none is fine and silent; declaring one that cannot be read is an error (`catalogue_unreadable`).

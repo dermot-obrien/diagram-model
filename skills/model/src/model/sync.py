@@ -417,9 +417,8 @@ def sync(doc, path, cfg, prune=False, dry_run=False, adopt=False) -> list:
             continue                             # a port square on a box: see _sync_box_ports
         if attrs.get(KEY_ATTR):
             continue                             # the key: see _sync_key
-        if _first(attrs, (cfg.controls.local_attr, cfg.controls.id_attr,
-                          cfg.risks.local_attr, cfg.risks.id_attr)):
-            continue                             # a control or risk badge: see _sync_controls
+        if _first(attrs, _overlay_attrs(cfg)):
+            continue                             # a control, risk or delivery badge: see _sync_controls
         if mx.get("vertex") == "1":
             nid = _first(attrs, id_attrs)
             if nid and is_copy(attrs):
@@ -682,6 +681,7 @@ def sync(doc, path, cfg, prune=False, dry_run=False, adopt=False) -> list:
                 cell_of.setdefault(obj.get("boundary_port"), _cell_id(obj, mx))
     changes += _sync_controls(root, doc, cfg, cell_of, page_dir, dry_run)
     changes += _sync_controls(root, doc, cfg, cell_of, page_dir, dry_run, cfg.risks)
+    changes += _sync_controls(root, doc, cfg, cell_of, page_dir, dry_run, cfg.delivery)
 
     # -------------------------------------------------------------------- key
     # Derived from what is drawn, so rebuilt, and kept as one row under everything else.
@@ -1238,6 +1238,12 @@ def _on_layer(parents, mx, layer_id) -> bool:
     return False
 
 
+def _overlay_attrs(cfg) -> tuple:
+    """The id attributes of every overlay's badges: controls, risks and delivery."""
+    from . import controls as controls_mod
+    return tuple(a for o in controls_mod.specs(cfg) for a in (o.local_attr, o.id_attr))
+
+
 def _sync_controls(root, doc, cfg, cell_of, page_dir, dry_run, spec=None) -> list:
     """Add a badge for each new (control, target) pair the document asks for, remove each
     the document no longer asks for, and keep every surviving badge where it is.
@@ -1247,15 +1253,14 @@ def _sync_controls(root, doc, cfg, cell_of, page_dir, dry_run, spec=None) -> lis
     restyles the badges without moving them. The layer goes when nothing is left on it.
     """
     from . import controls as controls_mod
-    from .drawio import badge_xml, badge_tooltip
+    from .drawio import badge_xml, badge_tooltip, badge_extra
     spec = spec or cfg.controls
     items = doc.overlay(spec.kind)
-    tag = "risk" if spec.kind == "risk" else "ctl"
+    tag = {"risk": "risk", "delivery": "dlv"}.get(spec.kind, "ctl")
     changes = []
     ctl_attrs = (spec.local_attr, spec.id_attr)
-    # Every overlay's badges, so neither counts the other's as structure.
-    all_badge_attrs = (cfg.controls.local_attr, cfg.controls.id_attr,
-                       cfg.risks.local_attr, cfg.risks.id_attr)
+    # Every overlay's badges, so none counts another's as structure.
+    all_badge_attrs = _overlay_attrs(cfg)
     have = {}
     for el in list(root):
         obj, mx = _obj_of(el)
@@ -1267,6 +1272,7 @@ def _sync_controls(root, doc, cfg, cell_of, page_dir, dry_run, spec=None) -> lis
     want = [(c.id, a) for c in items for a in (c.applies or [""])]
     names = {c.id: c.name for c in items}
     statuses = {c.id: c.attrs.get("status", "") for c in items}
+    extras = {c.id: badge_extra(spec, c) for c in items}
     layer = next((el for el in root if el.tag == "mxCell" and el.get("parent") == "0"
                   and (controls_mod.is_layer_id(el.get("id"), spec) or el.get("value") == spec.layer)),
                  None)
@@ -1287,10 +1293,15 @@ def _sync_controls(root, doc, cfg, cell_of, page_dir, dry_run, spec=None) -> lis
                 root.remove(el)
         _el, obj, mx = have[key][0]
         cid = key[0]
-        fixes = {"label": spec.display(cid), "tooltip": badge_tooltip(cid, names.get(cid, ''), statuses.get(cid, ''))}
+        extra = extras.get(cid) or {}
+        note = " · ".join(v for v in (statuses.get(cid, ""), extra.get("capability", ""),
+                                      extra.get("period", "")) if v)
+        fixes = {"label": spec.display(cid), "tooltip": badge_tooltip(cid, names.get(cid, ''), note)}
+        if spec.kind == "delivery":
+            fixes.update({k: extra.get(k, "") for k in ("period", "capability")})
         lk = {} if spec.is_local(cid) else link_attrs(cfg, cid, page_dir)
         wrong_attr = obj.get(spec.attr_for(cid)) != cid
-        drift = [k for k, v in fixes.items() if obj.get(k) != v]
+        drift = [k for k, v in fixes.items() if (obj.get(k) or "") != v]
         drift += [k for k in ("link", "linkTarget") if obj.get(k) != lk.get(k)]
         style = controls_mod.style_for(cfg, cid, spec, statuses.get(cid, ""))
         if wrong_attr or drift or mx.get("style") != style:
@@ -1301,7 +1312,10 @@ def _sync_controls(root, doc, cfg, cell_of, page_dir, dry_run, spec=None) -> lis
                     obj.attrib.pop(a, None)
                 obj.set(spec.attr_for(cid), cid)
                 for k, v in fixes.items():
-                    obj.set(k, v)
+                    if v or k in ("label", "tooltip"):
+                        obj.set(k, v)
+                    else:
+                        obj.attrib.pop(k, None)
                 for k in ("link", "linkTarget"):
                     obj.attrib.pop(k, None)
                 for k, v in lk.items():
@@ -1349,7 +1363,7 @@ def _sync_controls(root, doc, cfg, cell_of, page_dir, dry_run, spec=None) -> lis
             if o is not None and o.get("boundary_port"):
                 sides[o.get("boundary_port")] = port_side(o.get("direction", ""), o.get("side", ""))
         placed = controls_mod.placements(new, by_node, ends, taken, tray_from, extent,
-                                         top=spec.kind == "risk", sides=sides, label_of=spec.display)
+                                         lane=controls_mod.lane(spec), sides=sides, label_of=spec.display)
         got = {(p["control"], p["target"]) for p in placed}
         for cid, target in new:
             if (cid, target) not in got:
@@ -1372,7 +1386,8 @@ def _sync_controls(root, doc, cfg, cell_of, page_dir, dry_run, spec=None) -> lis
             used = {el.get("id") for el in root.iter() if el.get("id")}
             for p in placed:
                 el = ET.fromstring(badge_xml(cfg, p, names.get(p["control"], ""), page_dir, spec,
-                                             statuses.get(p["control"], "")))
+                                             statuses.get(p["control"], ""),
+                                             extras.get(p["control"])))
                 cid, k = el.get("id"), 2
                 while el.get("id") in used:
                     el.set("id", f"{cid}-{k}")
@@ -1706,7 +1721,8 @@ def rename(doc_path, drawio_path, old, new, cfg, dry_run=False) -> list:
 
     doc = md_mod.read(doc_path, cfg)
     if (new in doc.node_ids() or new in doc.edge_ids()
-            or new in {c.id for c in doc.controls} or new in {c.id for c in doc.risks}):
+            or new in {c.id for c in doc.controls} or new in {c.id for c in doc.risks}
+            or new in {c.id for c in doc.delivery}):
         raise SystemExit(f"  ! {new} is already an identifier in {doc_path}; refusing to merge "
                          f"two identifiers into one")
     with open(doc_path, encoding="utf-8") as fh:
@@ -1764,10 +1780,10 @@ def rename(doc_path, drawio_path, old, new, cfg, dry_run=False) -> list:
                     renamed_cells.append(obj.get("id"))
                     hits += 1
             for a in ("from", "to", "from_abb", "to_abb", cfg.controls.applies_attr,
-                      cfg.risks.applies_attr):
+                      cfg.risks.applies_attr, cfg.delivery.applies_attr):
                 if obj.get(a) == old:
                     obj.set(a, new)
-            for spec in (cfg.controls, cfg.risks):
+            for spec in (cfg.controls, cfg.risks, cfg.delivery):
                 for a in (spec.local_attr, spec.id_attr):
                     if obj.get(a) == old:
                         del obj.attrib[a]
@@ -1892,6 +1908,9 @@ def restyle(doc, path, cfg, force=False, dry_run=False) -> list:
         elif _first(attrs, (cfg.risks.local_attr, cfg.risks.id_attr)):
             cid = _first(attrs, (cfg.risks.local_attr, cfg.risks.id_attr))
             want, what = badge_style_for(cfg, cid, cfg.risks), "badge"
+        elif _first(attrs, (cfg.delivery.local_attr, cfg.delivery.id_attr)):
+            cid = _first(attrs, (cfg.delivery.local_attr, cfg.delivery.id_attr))
+            want, what = badge_style_for(cfg, cid, cfg.delivery), "badge"
         elif attrs.get("participant"):
             want, what = cfg.style.get("region", REGION), "region"
         if want is None:

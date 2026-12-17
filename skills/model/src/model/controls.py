@@ -47,16 +47,37 @@ RISK_STYLE = (f"rounded=1;arcSize=50;whiteSpace=wrap;html=1;fillColor={RISK_RED}
               "fontStyle=1;align=center;verticalAlign=middle;")
 RISK_LOCAL_STYLE = RISK_STYLE
 RISK_LAYER_ID = "risks-layer"
+# Delivery increments: a square-cornered indigo tag, so an increment reads as work rather
+# than as a control or a risk. A local increment is drawn white with an indigo outline.
+DELIVERY_INDIGO = "#4F46E5"
+DELIVERY_STYLE = (f"rounded=1;arcSize=20;whiteSpace=wrap;html=1;fillColor={DELIVERY_INDIGO};"
+                  f"strokeColor={DELIVERY_INDIGO};fontColor=#FFFFFF;fontSize=11;"
+                  "fontStyle=1;align=center;verticalAlign=middle;")
+DELIVERY_LOCAL_STYLE = (f"rounded=1;arcSize=20;whiteSpace=wrap;html=1;fillColor=#FFFFFF;"
+                        f"strokeColor={DELIVERY_INDIGO};fontColor={DELIVERY_INDIGO};fontSize=11;"
+                        "fontStyle=1;align=center;verticalAlign=middle;")
+DELIVERY_LAYER_ID = "delivery-layer"
+# Where each overlay's badges sit, so one never lands on another's: controls along a
+# box's foot, risks down its right side, delivery down its left side.
+LANES = {"control": 0, "risk": 1, "delivery": 2}
 
 
 def specs(cfg) -> list:
-    """The overlay kinds a binding has: controls, then risks."""
-    return [cfg.controls, cfg.risks]
+    """The overlay kinds a binding has: controls, then risks, then delivery."""
+    return [cfg.controls, cfg.risks, cfg.delivery]
+
+
+def lane(spec) -> int:
+    return LANES.get(spec.kind, 0)
 
 
 def badge_styles(spec) -> tuple:
     """(catalogued, local) default badge styles for an overlay kind."""
-    return (RISK_STYLE, RISK_LOCAL_STYLE) if spec.kind == "risk" else (STYLE, LOCAL_STYLE)
+    if spec.kind == "risk":
+        return RISK_STYLE, RISK_LOCAL_STYLE
+    if spec.kind == "delivery":
+        return DELIVERY_STYLE, DELIVERY_LOCAL_STYLE
+    return STYLE, LOCAL_STYLE
 
 
 def badge_width(text: str) -> int:
@@ -104,7 +125,7 @@ def is_layer_id(lid, spec=None) -> bool:
 
 
 def placements(pairs, boxes, edge_ends, taken=None, tray_from=None, extent=None,
-               top=False, sides=None, label_of=None) -> list:
+               top=False, sides=None, label_of=None, lane=None) -> list:
     """Where each new badge goes: [{control, target, x, y, w, h}].
 
     `pairs` are (control, target) in the order wanted; `boxes` maps a node id to its
@@ -124,7 +145,15 @@ def placements(pairs, boxes, edge_ends, taken=None, tray_from=None, extent=None,
     its badge, such as a boundary port's square, has its badges stacked below it, or above
     it with `top`, or, for a port on the top or bottom side (`sides` maps a target to
     its side), beside it along the boundary; its system-wide tray is a row below the first's.
+
+    `lane` names the overlay by its place: 0 as above, 1 as `top`, and 2, the third
+    overlay (delivery), down a box's left side, to the left of a line's midpoint, beside a
+    narrow target on the side away from the second, and in a third tray row.
     """
+    if lane is None:
+        lane = 1 if top else 0
+    top = lane == 1
+    third = lane == 2
     taken = dict(taken or {})
     out = []
     if extent:
@@ -139,7 +168,7 @@ def placements(pairs, boxes, edge_ends, taken=None, tray_from=None, extent=None,
         w = badge_width(label_of(cid) if label_of else cid)
         if not target:
             # The second overlay's tray is a row below the first's.
-            ty = bottom + TRAY_GAP + (BADGE_H + 2 * BADGE_GAP if top else 0)
+            ty = bottom + TRAY_GAP + lane * (BADGE_H + 2 * BADGE_GAP)
             out.append({"control": cid, "target": "", "x": round(tray_x),
                         "y": round(ty), "w": w, "h": BADGE_H})
             tray_x += w + BADGE_GAP
@@ -149,7 +178,25 @@ def placements(pairs, boxes, edge_ends, taken=None, tray_from=None, extent=None,
         if target in boxes:
             bx, by, bw, bh = boxes[target]
             side = (sides or {}).get(target, "")
-            if bw < w + 8 and side in ("top", "bottom"):
+            if third and bw < w + 8:
+                # The third overlay's badges on a narrow target, such as a boundary port,
+                # stack away from the box: below a port on the top or bottom side, else
+                # outside a port on the left or right side, else below it.
+                step = BADGE_H + BADGE_GAP
+                if side in ("left", "right"):
+                    x = bx - 4 - w - k * (w + BADGE_GAP) if side == "left" else bx + bw + 4 + k * (w + BADGE_GAP)
+                    y = by + bh / 2 - BADGE_H / 2
+                else:
+                    x = bx + bw / 2 - w / 2
+                    y = by + bh + 2 + k * step if side != "bottom" else by - 2 - (k + 1) * step + BADGE_GAP
+            elif third:
+                # Down a box's left side from its top corner, just outside it.
+                step = BADGE_H + BADGE_GAP
+                per_col = max(1, int((bh - 4) // step))
+                col, row = divmod(k, per_col)
+                x = bx - 3 - w - col * (w + BADGE_GAP)
+                y = by - BADGE_H // 2 + row * step
+            elif bw < w + 8 and side in ("top", "bottom"):
                 # A port on the top or bottom side has its label above or below it, so
                 # its badges run along the boundary: the second overlay's to the left.
                 step = w + BADGE_GAP
@@ -185,8 +232,13 @@ def placements(pairs, boxes, edge_ends, taken=None, tray_from=None, extent=None,
             cx = (sx + sw / 2 + tx + tw / 2) / 2
             cy = (sy + sh / 2 + ty + th / 2) / 2
             step = BADGE_H + BADGE_GAP
-            y = cy - BADGE_H / 2 - (k + 1) * step if top else cy - BADGE_H / 2 + k * step
-            x = cx - w / 2
+            if third:
+                # Left of the midpoint, clear of the first overlay's badges stacked on it.
+                y = cy - BADGE_H / 2 + k * step
+                x = cx - 40 - BADGE_GAP - w
+            else:
+                y = cy - BADGE_H / 2 - (k + 1) * step if top else cy - BADGE_H / 2 + k * step
+                x = cx - w / 2
         else:
             continue
         out.append({"control": cid, "target": target, "x": round(x), "y": round(y),
@@ -263,11 +315,12 @@ def _overlay_findings(doc, cfg, diagram, spec) -> list:
     out = []
     kind = spec.kind
     items = doc.overlay(kind)
-    example = "LR-01" if kind == "risk" else "LC-01"
+    example = {"risk": "LR-01", "delivery": "LD-01"}.get(kind, "LC-01")
+    noun = "increment" if kind == "delivery" else kind
 
     for cell in doc.attrs.get(f"{kind}s_unmatched", []):
         _add(out, cfg, f"{kind}_unmatched",
-             f"'{cell[:60]}' in {spec.section} leads with no {kind} id, so the row was not "
+             f"'{cell[:60]}' in {spec.section} leads with no {noun} id, so the row was not "
              f"read; lead it with a catalogued id or a local one such as {example}", spec.section)
     seen = set()
     for c in items:
@@ -283,7 +336,7 @@ def _overlay_findings(doc, cfg, diagram, spec) -> list:
             for c in items:
                 if not spec.is_local(c.id) and c.id not in known:
                     _add(out, cfg, f"{kind}_not_in_catalogue",
-                         f"{c.id} is not in the {kind}s catalogue", c.id)
+                         f"{c.id} is not in the {noun}s catalogue", c.id)
 
     if diagram is None:
         return out
@@ -301,7 +354,7 @@ def _overlay_findings(doc, cfg, diagram, spec) -> list:
         if held != spec.attr_for(cid):
             _add(out, cfg, f"{kind}_attr_mismatch",
                  f"{cid} is held in '{held}' but belongs in '{spec.attr_for(cid)}'; a local "
-                 f"{kind} must never pass for a catalogued one, nor the reverse", where)
+                 f"{noun} must never pass for a catalogued one, nor the reverse", where)
         if target and target not in targets:
             _add(out, cfg, f"{kind}_unknown_target",
                  f"the badge for {cid} applies to '{target}', which is not a box or line on "

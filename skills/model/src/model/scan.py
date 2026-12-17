@@ -53,14 +53,15 @@ def find(folder, recursive=False) -> tuple:
     return found, skipped
 
 
-def view_names(diagram_path, controls_layer="Controls", risks_layer="Risks") -> list:
+def view_names(diagram_path, controls_layer="Controls", risks_layer="Risks",
+               delivery_layer="Delivery") -> list:
     """The images a publish step renders for one diagram.
 
     The structure layer alone becomes `<stem>.svg`. Each scenario layer, keyed by the
     leading token of its name, becomes `<stem>-<key>.svg` rendered over the structure,
     so two models in one folder never write the same file. The controls layer, when there
-    is one, becomes `<stem>-controls.svg` over the structure, and the risks layer
-    `<stem>-risks.svg`.
+    is one, becomes `<stem>-controls.svg` over the structure, the risks layer
+    `<stem>-risks.svg` and the delivery layer `<stem>-delivery.svg`.
     """
     stem = os.path.splitext(os.path.basename(diagram_path))[0]
     layers = drawio.layer_names(diagram_path)
@@ -82,6 +83,10 @@ def view_names(diagram_path, controls_layer="Controls", risks_layer="Risks") -> 
             # Composed by `model risks-view`, as the controls view is.
             views.append({"file": f"{stem}-risks.svg", "layers": [base, name],
                           "risks": True, "composed": True})
+        elif delivery_layer and name == delivery_layer:
+            # Composed by `model delivery-view`; its period views are named when composed.
+            views.append({"file": f"{stem}-delivery.svg", "layers": [base, name],
+                          "delivery": True, "composed": True})
     return views
 
 
@@ -103,7 +108,8 @@ def inspect(doc_path, block, cfg) -> dict:
     if entry["diagramExists"]:
         try:
             diagram = drawio.read(dia_path, cfg)
-            entry["views"] = view_names(dia_path, cfg.controls.layer, cfg.risks.layer)
+            entry["views"] = view_names(dia_path, cfg.controls.layer, cfg.risks.layer,
+                                         cfg.delivery.layer)
         except Exception as ex:                  # an unreadable diagram is a finding
             entry["diagramError"] = str(ex)
     findings = validate_mod.check(doc, cfg, diagram)

@@ -5,7 +5,7 @@
 Every command of `bin/model.py`, checked against its `--help`. Run it from anywhere as `python <skills>/model/bin/model.py <command>`; it needs no installation. A `pip install ./skills/model` puts the same thing on `PATH` as `model`.
 
 ```text
-model [-h] [--version] {extract,emit,validate,composition,render,sync,rename,scan,doctor,animate,stamp,drawio,layers} ...
+model [-h] [--version] {extract,emit,validate,composition,render,sync,rename,scan,doctor,animate,controls-view,risks-view,delivery-view,stamp,drawio,layers} ...
 ```
 
 `--version` prints `model <version>`. `-h` or `--help` works on every command.
@@ -242,6 +242,28 @@ model animate [--config CONFIG] [--diagram DIAGRAM] [--out OUT] [--image IMAGE] 
 | `--drawio-bin PATH` | The draw.io executable |
 
 Prints the page, its size and the steps per scenario. Exit 1, listing every problem, when the page cannot be built; exit 3 when draw.io was needed and failed.
+
+## delivery-view
+
+Write the delivery view: the structure with its delivery increment marks, composed without draw.io. `controls-view` and `risks-view` take the same flags, apart from `--period` and `--by`, for the Controls and Risks layers.
+
+```text
+model delivery-view [--config CONFIG] [--out OUT] [--image IMAGE] [--render {auto,always,never}] [--force] [--drawio-bin DRAWIO_BIN] [--panel] [--period PERIOD | --by PERIOD] doc
+```
+
+| Flag | Meaning |
+|---|---|
+| `doc` | The document; its declared diagram supplies the marks |
+| `--out OUT` | Default: `<stem>-delivery.svg` beside the diagram, `<stem>-delivery-<period>.svg` with `--period`, and `<stem>-delivery-plateau-<period>.svg` with `--by` |
+| `--image IMAGE` | A PNG or SVG of the structure layer to use as it is |
+| `--render` | As for `animate` |
+| `--panel` | Add a panel on the right listing every increment with its capability and period |
+| `--period PERIOD` | Only the increments whose Period cell is `PERIOD` |
+| `--by PERIOD` | The plateau at the end of `PERIOD`: every increment of that period and of the periods before it. Periods compare as text, so name them so they sort, such as `2027-Q1` |
+| `--force` | Compose even if validation reports errors |
+| `--drawio-bin PATH` | The draw.io executable |
+
+Prints the view, its size and the increments, marks and whole-design marks drawn. Exit 1 when the document has no increments, or none in the period asked for; exit 3 when draw.io was needed and failed.
 
 ## drawio
 

@@ -123,6 +123,8 @@ class Model:
     controls: list = field(default_factory=list)
     # Risks, the same shape as controls (Control objects), on a layer of their own.
     risks: list = field(default_factory=list)
+    # Delivery increments, the same shape again, on the Delivery layer.
+    delivery: list = field(default_factory=list)
     attrs: dict = field(default_factory=dict)
 
     # ---------------------------------------------------------------- lookups
@@ -144,9 +146,14 @@ class Model:
         that names nothing applies system-wide, as (id, "")."""
         return {(c.id, a) for c in self.controls for a in (c.applies or [""])}
 
+    OVERLAYS = {"control": "controls", "risk": "risks", "delivery": "delivery"}
+
     def overlay(self, kind: str) -> list:
-        """The controls or the risks, by overlay kind."""
-        return self.risks if kind == "risk" else self.controls
+        """The controls, the risks or the delivery increments, by overlay kind."""
+        return getattr(self, self.OVERLAYS.get(kind, "controls"))
+
+    def set_overlay(self, kind: str, items: list) -> None:
+        setattr(self, self.OVERLAYS.get(kind, "controls"), items)
 
     # ------------------------------------------------------------ (de)serialise
 
@@ -178,6 +185,7 @@ class Model:
             m.scenarios.append(sc)
         m.controls = [Control(**_only(c, Control)) for c in d.get("controls", [])]
         m.risks = [Control(**_only(c, Control)) for c in d.get("risks", [])]
+        m.delivery = [Control(**_only(c, Control)) for c in d.get("delivery", [])]
         return m
 
     # --------------------------------------------------------------- reporting
@@ -195,6 +203,8 @@ class Model:
             parts.append(n(len(self.controls), "control"))
         if self.risks:
             parts.append(n(len(self.risks), "risk"))
+        if self.delivery:
+            parts.append(n(len(self.delivery), "increment"))
         return ", ".join(parts)
 
 
