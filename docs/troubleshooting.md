@@ -86,6 +86,10 @@ A declared catalogue cannot be used, reported by `doctor` and as `catalogue_unre
 
 `validate` does not use the declared diagram, or `scan` lists the document as skipped. The front matter must be the first thing in the file, between `---` lines, with `diagram:` indented under `model:`. Skill versions before 0.8.1 did not read front matter after a UTF-8 byte order mark, which Windows PowerShell 5.1 writes with `Set-Content -Encoding utf8` and `Out-File`; write files with `[IO.File]::WriteAllText` or an editor, or upgrade.
 
+### `! <doc> has no delivery increments in <period>` or `by the end of <period>`
+
+`delivery-view --period` or `--by` found no increment in that period. An increment's period is its Period cell in the Delivery table (`[markdown.delivery] columns.period`); a table with no Period column gives every increment an empty period, which only the unfiltered view shows. Periods compare as text, so `--by 2027-Q2` includes `2027-Q1` and not `2027-Q3`.
+
 ### `! <file>: not found`
 
 The input, or the diagram a document declares, does not exist. `validate` on a document whose declared diagram has not been emitted yet fails this way: `emit` it first, or pass `--against`.

@@ -522,7 +522,15 @@ def region_cell_id(participant) -> str:
     return "region-" + slug(participant)
 
 
-def badge_xml(cfg, p, name, page_dir, spec=None, status="") -> str:
+def badge_extra(spec, item) -> dict:
+    """Attributes a badge carries beyond its id and target: a delivery increment's period
+    and capability, so a view can pick a period from the diagram alone."""
+    if spec.kind != "delivery":
+        return {}
+    return {k: item.attrs[k] for k in ("period", "capability") if item.attrs.get(k)}
+
+
+def badge_xml(cfg, p, name, page_dir, spec=None, status="", extra=None) -> str:
     """One control or risk badge as an <object>: its id in the attribute its kind belongs
     in, what it applies to, its name (and status, when the table has one) as the tooltip,
     a link for a catalogued one, its label as the binding displays it and its colours by
@@ -532,10 +540,13 @@ def badge_xml(cfg, p, name, page_dir, spec=None, status="") -> str:
     cid = p["control"]
     lk = {} if spec.is_local(cid) else link_attrs(cfg, cid, page_dir)
     linked = "".join(f' {k}="{_esc(v)}"' for k, v in lk.items())
-    tip = f' tooltip="{_esc(badge_tooltip(cid, name, status))}"'
+    extra = extra or {}
+    note = " · ".join(v for v in (extra.get("capability", ""), extra.get("period", "")) if v)
+    tip = f' tooltip="{_esc(badge_tooltip(cid, name, " · ".join(v for v in (status, note) if v)))}"'
+    more = "".join(f' {k}="{_esc(v)}"' for k, v in extra.items())
     return (f'<object id="{_esc(controls_mod.cell_id(cid, p["target"], spec))}" label="{_esc(spec.display(cid))}" '
             f'{spec.attr_for(cid)}="{_esc(cid)}" {spec.applies_attr}="{_esc(p["target"])}"'
-            f'{tip}{linked}><mxCell style="{controls_mod.style_for(cfg, cid, spec, status)}" vertex="1" '
+            f'{more}{tip}{linked}><mxCell style="{controls_mod.style_for(cfg, cid, spec, status)}" vertex="1" '
             f'parent="{spec.layer_id}"><mxGeometry x="{p["x"]}" y="{p["y"]}" '
             f'width="{p["w"]}" height="{p["h"]}" as="geometry" /></mxCell></object>')
 
@@ -628,7 +639,8 @@ def overlays_on_wrong_layer(items, layer_names, cfg) -> list:
     {layer id: name}. Returns (cell id, what, layer it is on, layer id it belongs on, its
     name), for each element whose own layer exists."""
     by_name = {name: lid for lid, name in layer_names.items()}
-    ctl, rsk = cfg.controls, cfg.risks
+    from . import controls as controls_mod
+    overlays = controls_mod.specs(cfg)
     out = []
     for cid, parent, attrs in items:
         if parent not in layer_names:
@@ -637,10 +649,10 @@ def overlays_on_wrong_layer(items, layer_names, cfg) -> list:
             key = attrs["scenario"]
             want = next((n for n in layer_names.values() if n == key or n.startswith(key + " ")), None)
             what = f"step of {key}"
-        elif attrs.get(ctl.local_attr) or attrs.get(ctl.id_attr):
-            want, what = ctl.layer, "control badge"
-        elif attrs.get(rsk.local_attr) or attrs.get(rsk.id_attr):
-            want, what = rsk.layer, "risk badge"
+        elif any(attrs.get(o.local_attr) or attrs.get(o.id_attr) for o in overlays):
+            o = next(o for o in overlays if attrs.get(o.local_attr) or attrs.get(o.id_attr))
+            noun = "delivery increment" if o.kind == "delivery" else o.kind
+            want, what = o.layer, f"{noun} badge"
         elif attrs.get("participant"):
             want, what = REGIONS_LAYER, "participating pattern region"
         else:
@@ -749,7 +761,8 @@ def read(path, cfg) -> Model:
     seen_groups = {}
     ctl = cfg.controls
     ctl_attrs = (ctl.local_attr, ctl.id_attr)
-    overlay_attrs = ctl_attrs + (cfg.risks.local_attr, cfg.risks.id_attr)
+    overlay_attrs = ctl_attrs + (cfg.risks.local_attr, cfg.risks.id_attr,
+                                 cfg.delivery.local_attr, cfg.delivery.id_attr)
 
     def end_of(cell):
         """The identifier a line's end names: its box, the box a port square sits on, or a
@@ -850,7 +863,8 @@ def read(path, cfg) -> Model:
         if p["mxcell_id"] in boxes:
             node_box.setdefault(p["id"], boxes[p["mxcell_id"]])
     any_badges = False
-    for spec in (cfg.controls, cfg.risks):
+    from . import controls as controls_mod
+    for spec in controls_mod.specs(cfg):
         attrs = (spec.local_attr, spec.id_attr)
         by_id, badges = {}, []
         for c in cells.values():
@@ -867,11 +881,10 @@ def read(path, cfg) -> Model:
             entry = by_id.setdefault(cid, Control(id=cid))
             if target and target not in entry.applies:
                 entry.applies.append(target)
+            if c.attrs.get("period") and "period" not in entry.attrs:
+                entry.attrs["period"] = c.attrs["period"]
         items = [by_id[k] for k in sorted(by_id)]
-        if spec.kind == "risk":
-            m.risks = items
-        else:
-            m.controls = items
+        m.set_overlay(spec.kind, items)
         if badges:
             m.attrs[f"{spec.kind}_badges"] = badges
             any_badges = True
@@ -1305,11 +1318,13 @@ def write(m: Model, path, cfg, style=None) -> None:
         pairs = [(c.id, a) for c in items for a in (c.applies or [""])]
         names = {c.id: c.name for c in items}
         statuses = {c.id: c.attrs.get("status", "") for c in items}
+        extras = {c.id: badge_extra(spec, c) for c in items}
         sides = {p["id"]: port_side(p["direction"]) for p in m.attrs.get("boundary_ports", [])}
-        for p in controls_mod.placements(pairs, boxes, ends, top=spec.kind == "risk", sides=sides,
+        for p in controls_mod.placements(pairs, boxes, ends, lane=controls_mod.lane(spec), sides=sides,
                                          label_of=spec.display):
             out.append("        " + badge_xml(cfg, p, names.get(p["control"], ""), page_dir, spec,
-                                              statuses.get(p["control"], "")))
+                                              statuses.get(p["control"], ""),
+                                              extras.get(p["control"])))
 
     # The key, one row under everything drawn, regions included.
     spans = ([(240, 50 + boundary_height)] if composite else

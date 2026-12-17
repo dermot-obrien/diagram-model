@@ -274,8 +274,8 @@ def build(doc_path, cfg, diagram_path=None, image=None, drawio_bin=None, force=F
                                 f"on the diagram")
         scenarios.append({"key": key, "name": ds.name or gs.name, "steps": steps})
 
-    if not scenarios and not doc.controls and not doc.risks and not problems:
-        problems.append("  no scenarios, controls or risks to animate")
+    if not scenarios and not doc.controls and not doc.risks and not doc.delivery and not problems:
+        problems.append("  no scenarios, controls, risks or delivery increments to animate")
     if problems:
         raise AnimateError("  ! cannot animate:\n" + "\n".join(problems))
 
@@ -367,6 +367,11 @@ def build(doc_path, cfg, diagram_path=None, image=None, drawio_bin=None, force=F
                 entry["risk"] = True
                 entry["source"] = c.attrs.get("source", "")
                 entry["by"] = [k.id for k in doc.controls if c.id in k.mitigates]
+            elif spec.kind == "delivery":
+                entry["delivery"] = True
+                for k in ("capability", "period"):
+                    if c.attrs.get(k):
+                        entry[k] = c.attrs[k]
             elif c.mitigates:
                 entry["mitigates"] = list(c.mitigates)
             for t in c.applies:
@@ -387,6 +392,7 @@ def build(doc_path, cfg, diagram_path=None, image=None, drawio_bin=None, force=F
 
     controls = overlay(cfg.controls, doc.controls)
     risks = overlay(cfg.risks, doc.risks)
+    delivery = overlay(cfg.delivery, doc.delivery)
 
     # Sorted, because used_nodes is a set and string hashing is randomised per process:
     # iterating it directly gives a different page on every run from the same inputs.
@@ -418,7 +424,7 @@ def build(doc_path, cfg, diagram_path=None, image=None, drawio_bin=None, force=F
                                                  for k, v in e.attrs.items()][:3]}
     return {"title": doc.name or os.path.basename(doc_path), "size": [W, H], "nodes": nodes,
             "edges": edges, "scenarios": scenarios, "controls": controls, "risks": risks,
-            "hot": hot,
+            "delivery": delivery, "hot": hot,
             "notes": notes, "mime": mime,
             "image": base64.b64encode(view).decode("ascii")}
 
@@ -483,6 +489,42 @@ def risks_out(diagram_path):
     return os.path.splitext(diagram_path)[0] + "-risks.svg"
 
 
+def delivery_out(diagram_path, period="", by=""):
+    """Where the delivery view goes: `<stem>-delivery.svg` beside the diagram, with
+    `-<period>` for one period's increments, and `-plateau-<period>` for every increment
+    up to the end of that period."""
+    stem = os.path.splitext(diagram_path)[0] + "-delivery"
+    if by:
+        return f"{stem}-plateau-{_slug(by)}.svg"
+    return f"{stem}-{_slug(period)}.svg" if period else stem + ".svg"
+
+
+def _slug(s):
+    return re.sub(r"[^A-Za-z0-9]+", "-", str(s)).strip("-").lower()
+
+
+def in_period(item, period="", by=""):
+    """Whether a delivery increment belongs in a view: every increment with neither filter,
+    those of `period` with it, and those of every period up to and including `by` with
+    that, the plateau at the end of `by`. Periods compare as text, so name them so they
+    sort (2027-Q1, 2027-Q2). An increment with no period is in only the unfiltered view."""
+    p = str(item.get("period") or "").strip()
+    if by:
+        return bool(p) and p <= str(by).strip()
+    if period:
+        return p == str(period).strip()
+    return True
+
+
+def delivery_view(doc_path, cfg, out=None, image=None, drawio_bin=None, force=False,
+                  render_mode="auto", panel=False, period="", by=""):
+    """The delivery view: as `controls_view`, for the Delivery layer, with `period` to show
+    one period's increments or `by` to show every increment up to the end of a period."""
+    return controls_view(doc_path, cfg, out=out, image=image, drawio_bin=drawio_bin,
+                         force=force, render_mode=render_mode, kind="delivery", panel=panel,
+                         period=period, by=by)
+
+
 def risks_view(doc_path, cfg, out=None, image=None, drawio_bin=None, force=False,
                render_mode="auto", panel=False):
     """The risks view: as `controls_view`, for the Risks layer."""
@@ -491,7 +533,7 @@ def risks_view(doc_path, cfg, out=None, image=None, drawio_bin=None, force=False
 
 
 def controls_view(doc_path, cfg, out=None, image=None, drawio_bin=None, force=False,
-                  render_mode="auto", kind="control", panel=False):
+                  render_mode="auto", kind="control", panel=False, period="", by=""):
     """Write the controls view without draw.io: the structure view with every badge drawn
     where the diagram puts it, and the system-wide ones, which have no box to sit on, in a
     labelled row under it. The view is the diagram alone, as large as it can be shown: the
@@ -511,14 +553,25 @@ def controls_view(doc_path, cfg, out=None, image=None, drawio_bin=None, force=Fa
         raise AnimateError(f"  ! {doc_path} declares no diagram")
     diagram_path = os.path.join(os.path.dirname(doc_path), block["diagram"])
     risky = kind == "risk"
-    spec = cfg.risks if risky else cfg.controls
-    out = out or (risks_out(diagram_path) if risky else controls_out(diagram_path))
+    dlv = kind == "delivery"
+    spec = cfg.risks if risky else cfg.delivery if dlv else cfg.controls
+    out = out or (risks_out(diagram_path) if risky else
+                  delivery_out(diagram_path, period, by) if dlv else controls_out(diagram_path))
     data = build(doc_path, cfg, image=image, drawio_bin=drawio_bin, force=force,
                  render_mode=render_mode, out=out)
     data["_palette"] = cfg.palette
-    items = data["risks"] if risky else data["controls"]
+    items = data["risks"] if risky else data["delivery"] if dlv else data["controls"]
+    noun = "delivery increment" if dlv else kind
     if not items:
-        raise AnimateError(f"  ! {doc_path} has no {kind}s to draw")
+        raise AnimateError(f"  ! {doc_path} has no {noun}s to draw")
+    if dlv and (period or by):
+        items = [c for c in items if in_period(c, period, by)]
+        if not items:
+            when = f"by the end of {by}" if by else f"in {period}"
+            raise AnimateError(f"  ! {doc_path} has no delivery increments {when}; an "
+                               f"increment's period comes from the table's Period column")
+    data["_view"] = {"kind": kind, "period": period, "by": by}
+    whole = "Whole design" if dlv else "System-wide"
     W, H = data["size"]
     boxes = [b for c in items for b in c["badges"]]
     h = sorted(b[3] for b in boxes)[len(boxes) // 2] if boxes else max(18.0, W * 0.012)
@@ -533,17 +586,21 @@ def controls_view(doc_path, cfg, out=None, image=None, drawio_bin=None, force=Fa
         dash = ""
         if risky:
             fill, ink, edge = "#DC2626", "#FFFFFF", "none"
+        elif dlv:
+            ind = "#4F46E5"
+            fill, ink, edge = ("#FFFFFF", ind, ind) if c["local"] else (ind, "#FFFFFF", ind)
         else:
             fill, ink, edge = ("#FFFFFF", dark, "#A2ABBA") if c["local"] else (dark, "#FFFFFF", dark)
         col = c.get("colours") or {}
         fill, ink, edge = col.get("fill") or fill, col.get("ink") or ink, col.get("stroke") or edge
         sw = 0 if risky else max(1.0, h * .07)
-        body = (f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="{h / 2:.1f}" '
+        body = (f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="{h / (5 if dlv else 2):.1f}" '
                 f'fill="{fill}" stroke="{edge}" stroke-width="{sw:.1f}"{dash}/>'
                 f'<text x="{x + w / 2:.1f}" y="{y + h * .68:.1f}" text-anchor="middle" '
                 f'font-size="{h * .5:.1f}" font-weight="700" fill="{ink}" font-family="{font}">'
                 f'{_esc(c.get("label") or c["id"])}</text>')
-        title = f'<title>{_esc((c["id"] + " " + c["name"]).strip() + (" · " + c["status"] if c.get("status") else ""))}</title>'
+        tail = " · ".join(c[k] for k in ("status", "capability", "period") if c.get(k))
+        title = f'<title>{_esc((c["id"] + " " + c["name"]).strip() + (" · " + tail if tail else ""))}</title>'
         if c.get("href"):
             return f'<a href="{_esc(c["href"])}">{title}{body}</a>'
         return f"<g>{title}{body}</g>"
@@ -564,15 +621,15 @@ def controls_view(doc_path, cfg, out=None, image=None, drawio_bin=None, force=Fa
             x = pad
             y = H + gap
             parts.append(f'<text x="{x:.1f}" y="{y + h * .68:.1f}" font-size="{ls:.1f}" '
-                         f'font-weight="700" fill="#5B6474" font-family="{font}">System-wide</text>')
-            x += ls * 0.6 * len("System-wide") + gap * 2
+                         f'font-weight="700" fill="#5B6474" font-family="{font}">{whole}</text>')
+            x += ls * 0.6 * len(whole) + gap * 2
             # Sized like the badges drawn on the diagram, not the panel's.
             ws = sorted(b[2] for b in boxes)
             wd = ws[len(ws) // 2] if ws else None
             for c in row:
                 w = max(wd, h * 0.62 * 0.62 * len(c.get("label") or c["id"]) + h * 0.6) if wd else width(c.get("label") or c["id"])
                 if x + w > W - pad:
-                    x, y = pad + ls * 0.6 * len("System-wide") + gap * 2, y + h + gap
+                    x, y = pad + ls * 0.6 * len(whole) + gap * 2, y + h + gap
                 parts.append(badge(c, x, y, w))
                 x += w + gap
             y += h + pad
@@ -610,8 +667,9 @@ def controls_view(doc_path, cfg, out=None, image=None, drawio_bin=None, force=Fa
                  f'fill="#F5F6F8"/>']
     y = pad
     for heading, group in (("Risks on the diagram" if risky else
+                            "Increments on the diagram" if dlv else
                             "Controls and guardrails on the diagram", drawn),
-                           ("System-wide", [c for c in tray if c not in drawn])):
+                           (whole, [c for c in tray if c not in drawn])):
         if not group:
             continue
         out_parts.append(f'<text x="{x0:.1f}" y="{y + ts:.1f}" font-size="{ts * 1.05:.1f}" '
@@ -625,6 +683,9 @@ def controls_view(doc_path, cfg, out=None, image=None, drawio_bin=None, force=Fa
             if risky:
                 text += (f" Mitigated by {', '.join(c['by'])}." if c.get("by")
                          else " No mitigating control listed.")
+            if dlv:
+                text += "".join(f" {k.capitalize()}: {c[k]}." for k in ("capability", "period")
+                                if c.get(k))
             lines = wrap(text)
             out_parts.append(badge(c, x0 + (bw - width(c.get("label") or c["id"])) / 2, y, width(c.get("label") or c["id"])))
             for k, ln in enumerate(lines):
@@ -636,6 +697,7 @@ def controls_view(doc_path, cfg, out=None, image=None, drawio_bin=None, force=Fa
     out_parts.append(f'<text x="{x0:.1f}" y="{y + ts:.1f}" font-size="{ts * .9:.1f}" '
                      f'fill="#5B6474" font-family="{font}">'
                      + ('Red: catalogued risk  ·  Red, dashed outline: local to this document</text>' if risky
+                        else 'Indigo: catalogued increment  ·  Outlined: local to this document</text>' if dlv
                         else 'Dark: catalogued control  ·  Light: local to this document</text>'))
     y += lh + pad
 
@@ -649,6 +711,13 @@ def _write_view(data, out, parts, out_parts, TW, TH, W, H, risky, diagram_path, 
     """Write a composed controls or risks view and its render record."""
     from . import palette as palette_mod
     pal = data.pop("_palette", None)
+    view = data.pop("_view", None) or {"kind": "risk" if risky else "control"}
+    kind = view["kind"]
+    what = {"risk": "risks", "delivery": "delivery"}.get(kind, "controls and guardrails")
+    if kind == "delivery" and view.get("by"):
+        what = f"plateau at the end of {view['by']}"
+    elif kind == "delivery" and view.get("period"):
+        what = f"delivery in {view['period']}"
     img = data["image"]
     # A badge the diagram places past the structure view's edge, such as one above a port
     # on the top of the boundary, widens the canvas rather than being cut off.
@@ -659,7 +728,7 @@ def _write_view(data, out, parts, out_parts, TW, TH, W, H, risky, diagram_path, 
     TH = max([TH] + [b[1] + b[3] + m for b in boxes]) - Y0
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
            f'width="{TW:.0f}" height="{TH:.0f}" viewBox="{X0:.0f} {Y0:.0f} {TW:.0f} {TH:.0f}">'
-           f'<title>{_esc(data["title"])}: {"risks" if risky else "controls and guardrails"}</title>'
+           f'<title>{_esc(data["title"])}: {_esc(what)}</title>'
            f'<rect x="{X0:.0f}" y="{Y0:.0f}" width="{TW:.0f}" height="{TH:.0f}" fill="#FFFFFF"/>'
            f'<image x="0" y="0" width="{W}" height="{H}" href="data:{data["mime"]};base64,{img}" '
            f'xlink:href="data:{data["mime"]};base64,{img}"/>'
@@ -669,10 +738,14 @@ def _write_view(data, out, parts, out_parts, TW, TH, W, H, risky, diagram_path, 
         fh.write(palette_mod.apply(svg, pal))
     base = drawio_mod.layer_names(diagram_path)[:1]
     render.write_record(diagram_path, out, base + [spec.layer],
-                        by="model risks-view" if risky else "model controls-view")
-    return {"path": os.path.abspath(out), "bytes": os.path.getsize(out),
-            "controls": len(items), "kind": "risk" if risky else "control", "badges": len(boxes),
-            "tray": len(tray)}
+                        by={"risk": "model risks-view", "delivery": "model delivery-view"}.get(
+                            kind, "model controls-view"))
+    res = {"path": os.path.abspath(out), "bytes": os.path.getsize(out),
+           "controls": len(items), "kind": kind, "badges": len(boxes), "tray": len(tray)}
+    for k in ("period", "by"):
+        if view.get(k):
+            res[k] = view[k]
+    return res
 
 
 def default_out(doc_path):

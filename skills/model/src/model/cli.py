@@ -414,12 +414,17 @@ def cmd_controls_view(a) -> int:
         r = animate_mod.controls_view(a.doc, cfg, out=a.out, image=a.image,
                                       drawio_bin=a.drawio_bin, force=a.force,
                                       render_mode=a.render, kind=kind,
-                                      panel=getattr(a, "panel", False))
+                                      panel=getattr(a, "panel", False),
+                                      period=getattr(a, "period", "") or "",
+                                      by=getattr(a, "by", "") or "")
     except animate_mod.AnimateError as e:
         return _err(str(e), 1)
     except SystemExit as e:
         return _err(str(e), 3)
-    print(f"  {_shown(r['path'])} ({r['bytes'] // 1024} KB; {r['controls']} {kind}(s), "
+    noun = "increment" if kind == "delivery" else kind
+    when = (f", by the end of {r['by']}" if r.get("by") else
+            f", in {r['period']}" if r.get("period") else "")
+    print(f"  {_shown(r['path'])} ({r['bytes'] // 1024} KB; {r['controls']} {noun}(s){when}, "
           f"{r['badges']} badge(s) on boxes and lines, {r['tray']} system-wide)")
     return 0
 
@@ -588,20 +593,28 @@ def build_parser():
     an.add_argument("--drawio-bin", help="path to the draw.io executable")
     an.set_defaults(fn=cmd_animate)
 
-    for name, kind in (("controls-view", "control"), ("risks-view", "risk")):
+    for name, kind in (("controls-view", "control"), ("risks-view", "risk"),
+                       ("delivery-view", "delivery")):
+        noun = "delivery increment" if kind == "delivery" else kind
         cv = common(sub.add_parser(name,
-                                   help=f"write the {kind}s view, the structure with its {kind} "
-                                        f"badges, without draw.io"))
+                                   help=f"write the {kind if kind == 'delivery' else kind + 's'} "
+                                        f"view, the structure with its {noun} badges, without draw.io"))
         cv.add_argument("doc", help="the .md document; its declared diagram supplies the badges")
-        cv.add_argument("--out", help=f"default: <stem>-{kind}s.svg beside the diagram")
+        cv.add_argument("--out", help=f"default: <stem>-{kind if kind == 'delivery' else kind + 's'}.svg beside the diagram")
         cv.add_argument("--image", help="a PNG or SVG of the structure layer to use as it is")
         cv.add_argument("--render", default="auto", choices=animate_mod.RENDER_MODES,
                         help="how to get the structure view, as for animate")
         cv.add_argument("--force", action="store_true", help="compose even if validation reports errors")
         cv.add_argument("--drawio-bin", help="path to the draw.io executable")
         cv.add_argument("--panel", action="store_true",
-                        help=f"add a panel on the right listing every {kind} by id and name; "
+                        help=f"add a panel on the right listing every {noun} by id and name; "
                              f"off by default, so the view is the diagram alone")
+        if kind == "delivery":
+            when = cv.add_mutually_exclusive_group()
+            when.add_argument("--period", help="only the increments of this period (the Period "
+                                               "column); default: <stem>-delivery-<period>.svg")
+            when.add_argument("--by", help="the plateau: every increment of this period and the "
+                                           "ones before it; default: <stem>-delivery-plateau-<period>.svg")
         cv.set_defaults(fn=cmd_controls_view, kind=kind)
 
     st = sub.add_parser("stamp", help="record a hand-exported view against its diagram, or --check one")

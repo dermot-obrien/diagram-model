@@ -151,10 +151,13 @@ def check(path, cfg, type_name: str = "") -> list:
             add("error", "contract_columns", f"the '{mp.section}' table has no "
                 f"{', '.join(repr(m) for m in miss)} column, which the binding reads")
 
-    for ct in (cfg.controls, cfg.risks):
+    for ct in (cfg.controls, cfg.risks, cfg.delivery):
         bodies = [b for _lv, t, b in titles if ct.section and t == ct.section.strip().lower()]
         if bodies:
-            want = {k: ct.columns[k] for k in ("id", "applies") if ct.columns.get(k)}
+            # A delivery table's Moves column is optional: without it, every increment
+            # moves the whole of what the page describes.
+            keys = ("id",) if ct.kind == "delivery" else ("id", "applies")
+            want = {k: ct.columns[k] for k in keys if ct.columns.get(k)}
             miss = _missing(want, [h for b in bodies for h in _headers(b)])
             if miss:
                 add("error", "contract_columns", f"the '{ct.section}' table has no "

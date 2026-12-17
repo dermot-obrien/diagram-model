@@ -117,6 +117,16 @@ DEFAULT_RULES = {
                                       # when the document has a Risks table
     "risk_controls_mismatch": "warn",  # a risk's Controls cell differs from the controls
                                        # whose Mitigates name it
+    # Delivery, [markdown.delivery]: the capability increments that move what is drawn,
+    # the same overlay as controls on a layer of its own.
+    "delivery_unmatched": "warn",
+    "delivery_duplicate_id": "error",
+    "delivery_not_in_catalogue": "error",
+    "delivery_attr_mismatch": "error",
+    "delivery_unknown_target": "error",
+    "delivery_not_in_diagram": "warn",
+    "delivery_not_in_doc": "warn",
+    "delivery_misplaced": "warn",
     # Ports, the Provider Port and Consumer Port columns of an edge table.
     "port_direction": "warn",         # one box's port both provided and consumed
     "port_mismatch": "warn",          # the document's port differs from the diagram's
@@ -273,6 +283,32 @@ class RiskSpec(ControlSpec):
 
 
 @dataclass
+class DeliverySpec(ControlSpec):
+    """The delivery table: the increments of delivery work that move what the diagram
+    draws, each a mark on a Delivery layer of its own, labelled with the increment id. An
+    increment is catalogued, `CI-001`, or local, `LD-01`. Its Moves cell names the boxes
+    and lines it changes; a table with no Moves column, or a row naming none, puts the
+    mark in the system-wide tray. Capability and Period are kept as text: the period is
+    what the delivery view filters on, so one diagram gives a view per period and, read
+    to the end of a period, the plateau. A table none of whose rows leads with an id,
+    such as one that says `none yet`, is not read, so no layer is drawn."""
+    section: str = "Delivery"
+    id_pattern: str = r"CI-[0-9]{3}"
+    local_pattern: str = r"LD-[0-9]{2,3}"
+    columns: dict = field(default_factory=lambda: {
+        "id": "Increment", "name": "What it moves|Description",
+        "applies": "Moves|Applies To", "capability": "Capability", "period": "Period",
+    })
+    layer: str = "Delivery"
+    id_attr: str = "increment_id"
+    local_attr: str = "local_increment_id"
+    applies_attr: str = "applies_to"
+    kind: str = "delivery"
+    layer_id: str = "delivery-layer"
+    cell_prefix: str = "dlv"
+
+
+@dataclass
 class MappingSpec:
     """The table that maps local identifiers onto catalogue entries.
 
@@ -320,7 +356,7 @@ class Catalogue:
     entity: str = "node"
 
 
-CATALOGUE_ENTITIES = ("node", "control", "risk")
+CATALOGUE_ENTITIES = ("node", "control", "risk", "delivery")
 
 
 # Abstraction levels a node can contribute, from most to least abstract.
@@ -366,6 +402,7 @@ class Config:
     scenarios: ScenarioSpec = field(default_factory=ScenarioSpec)
     controls: ControlSpec = field(default_factory=ControlSpec)
     risks: RiskSpec = field(default_factory=RiskSpec)
+    delivery: DeliverySpec = field(default_factory=DeliverySpec)
     mapping: MappingSpec = field(default_factory=MappingSpec)
     # composing patterns: where participating patterns are found, what their ids look like, and
     # which front matter statuses count as approved
@@ -620,7 +657,7 @@ def load(path: str | None, near: str | None = None) -> Config:
             section=mp.get("section", MappingSpec.section),
             columns={**MappingSpec().columns, **mp.get("columns", {})},
         )
-    for name, cls in (("controls", ControlSpec), ("risks", RiskSpec)):
+    for name, cls in (("controls", ControlSpec), ("risks", RiskSpec), ("delivery", DeliverySpec)):
         if name not in md:
             continue
         c = md[name]

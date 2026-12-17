@@ -4,7 +4,15 @@
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Semantic versions, with the contract defined as: MAJOR for a changed skill `name`, a removed command, a changed CLI interface or a changed model schema; MINOR for new commands, adapters or rules; PATCH for wording and fixes.
 
-## [0.13.0] - 2026-12-13
+## [0.14.0] - 2026-12-17
+
+### Added
+
+- A Delivery overlay. `[markdown.delivery]` reads a Delivery table of increments (`Increment`, `Capability`, `What it moves`, and optional `Moves` and `Period` columns), and `emit` and `sync` keep a Delivery layer of indigo marks beside the Controls and Risks layers, one per increment and target, each carrying its period and capability. An increment that names no box or line, as on a building block's own page, goes in a third tray row. A table that says `none yet` draws no layer. Rules `delivery_unmatched`, `delivery_duplicate_id`, `delivery_not_in_catalogue`, `delivery_attr_mismatch`, `delivery_unknown_target`, `delivery_not_in_diagram`, `delivery_not_in_doc` and `delivery_misplaced`, and a catalogue `entity = "delivery"`. See `references/delivery.md`.
+- `delivery-view` composes the delivery view without draw.io: every increment, one period's with `--period`, or the plateau at a period's end with `--by`. `scan` lists `<stem>-delivery.svg`.
+- `placements` takes a `lane`: controls along a box's foot, risks down its right side, delivery down its left side.
+
+
 
 ### Added
 

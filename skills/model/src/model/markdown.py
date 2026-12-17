@@ -267,6 +267,7 @@ def read(path, cfg) -> Model:
     ports = {p["id"] for p in m.attrs.get("boundary_ports", [])}
     m.controls = _read_controls(secs, cfg, m, cfg.controls, ports)
     m.risks = _read_controls(secs, cfg, m, cfg.risks, ports)
+    m.delivery = _read_controls(secs, cfg, m, cfg.delivery, ports)
     mapping = _read_mapping(secs, cfg)
     if mapping:
         m.attrs["mapping"] = mapping
@@ -380,11 +381,13 @@ def _read_controls(secs, cfg, m, spec=None, extra=None) -> list:
                     continue
                 name_cell = _get(row, cols.get("name", cols["id"]))
                 attrs = {"applies_text": _get(row, cols.get("applies", ""))}
-                if cols.get("source"):
-                    attrs["source"] = _get(row, cols["source"]).strip()
+                for key in ("source", "capability", "period"):
+                    if cols.get(key):
+                        attrs[key] = re.sub(r"[*`]", "", _get(row, cols[key])).strip() \
+                            if key != "source" else _get(row, cols[key]).strip()
                 if cols.get("status"):
                     attrs["status"] = re.sub(r"[*`]", "", _get(row, cols["status"])).strip()
-                if cols.get("controls") and spec is not cfg.controls:
+                if cols.get("controls") and spec.kind == "risk":
                     text = _get(row, cols["controls"])
                     if text.strip():
                         attrs["controls_text"] = text.strip()
@@ -646,6 +649,23 @@ def write(m: Model, path, cfg) -> None:
         for c in m.controls:
             first = [c.id, c.name] if nameh != idh else [f"{c.id} {c.name}".strip()]
             parts.append(_row(first + [", ".join(c.applies)] + ([", ".join(c.mitigates)] if mit else [])))
+        parts.append("")
+    if m.delivery:
+        dc = cfg.delivery.columns
+        idh, nameh = _head(dc["id"]), _head(dc.get("name")) or _head(dc["id"])
+        extra = [k for k in ("capability", "period") if dc.get(k)
+                 and any(c.attrs.get(k) for c in m.delivery)]
+        moves = bool(dc.get("applies")) and any(c.applies for c in m.delivery)
+        cols = ([idh] + [_head(dc[k]) for k in extra[:1]] + ([nameh] if nameh != idh else [])
+                + ([_head(dc["applies"])] if moves else []) + [_head(dc[k]) for k in extra[1:]])
+        parts += [f"## {cfg.delivery.section}", "", _row(cols), _sep(cols)]
+        for c in m.delivery:
+            first = ([c.id] + [c.attrs.get(k, "") for k in extra[:1]]
+                     + ([c.name] if nameh != idh else []))
+            if nameh == idh:
+                first[0] = f"{c.id} {c.name}".strip()
+            parts.append(_row(first + ([", ".join(c.applies)] if moves else [])
+                              + [c.attrs.get(k, "") for k in extra[1:]]))
         parts.append("")
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("\n".join(parts).rstrip() + "\n")
