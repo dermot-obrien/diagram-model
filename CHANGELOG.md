@@ -4,6 +4,13 @@
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Semantic versions, with the contract defined as: MAJOR for a changed skill `name`, a removed command, a changed CLI interface or a changed model schema; MINOR for new commands, adapters or rules; PATCH for wording and fixes.
 
+## [0.14.2] - 2026-12-19
+
+### Fixed
+
+- `sync` removes only the layers it owns. It used to delete every top-level layer whose id starts `lyr-` before rebuilding the scenario layers, so a layer an author drew with such an id was lost and the cells on it were left without a parent; `--dry-run` did not report it. Now only the layer of a scenario the document no longer has is removed, and `sync` reports it as `remove scen`, or as `skip scen` and keeps it when an author's cells are still on it. Every other layer, whatever its id, is left as it was, with everything on it.
+- Scenario layers and the `Participating patterns` layer keep their place in the layer order, their name and whether they are shown, instead of being recreated hidden at the top or just above the structure at every `sync`. A `Participating patterns` layer that still holds an author's cells stays when nothing is composed.
+
 ## [0.14.1] - 2026-12-19
 
 ### Fixed
