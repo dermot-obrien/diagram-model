@@ -302,7 +302,7 @@ def _read_mapping(secs, cfg) -> list:
     return out
 
 
-TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")
 SEGMENT_RE = re.compile(r"[,;/]|\band\b|\bor\b", re.I)
 
 
@@ -483,8 +483,8 @@ def _read_scenarios(secs, cfg) -> list:
 
 
 TBD_RE = re.compile(r"^TBD\b[\s:.-]*(.*)$", re.I)
-# A box id inside a binding: a catalogue id such as ABB-011 or SBB-011.1, or a local one.
-BIND_ID = r"[A-Za-z0-9][A-Za-z0-9._-]*"
+# A box id inside a binding: a catalogue id such as ABB-011, SBB-011.1 or ent:SBB-011, or a local one.
+BIND_ID = r"[A-Za-z0-9][A-Za-z0-9._:-]*"
 BIND_GROUP_RE = re.compile(r"^\s*\(([^()]*=[^()]*)\)")
 BIND_PAIR_RE = re.compile(r"^\s*(" + BIND_ID + r")\s*=\s*(" + BIND_ID + r")\s*$")
 

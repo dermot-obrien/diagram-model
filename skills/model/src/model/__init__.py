@@ -7,7 +7,7 @@ validates one against another, and renders the diagram.
 
 Nothing here knows what the boxes mean. Domain vocabulary lives in the workspace's binding file.
 """
-__version__ = "0.14.0"
+__version__ = "0.14.1"
 
 from .schema import Model, Node, Edge, Group, Scenario, Step, Control  # noqa: F401
 from . import config, drawio, markdown, serial, validate, render, sync, scan, animate, composition, controls  # noqa: F401
