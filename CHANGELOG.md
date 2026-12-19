@@ -15,7 +15,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Semanti
 
 ### Fixed
 
-- Box ids may be namespaced ids from another catalogue (`ent:ABB-EII-001`), in role bindings (`02=ent:ABB-EII-001`) and in the ids read from prose, so a pattern can bind to a building block another catalogue owns.
+- Box ids may be namespaced ids from another catalogue (`ext:ABB-007`), in role bindings (`02=ext:ABB-007`) and in the ids read from prose, so a pattern can bind to a building block another catalogue owns.
 
 ## [0.14.0] - 2026-12-17
 
