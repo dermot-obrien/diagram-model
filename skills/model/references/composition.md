@@ -6,7 +6,7 @@ Part of the `model` skill; [SKILL.md](../SKILL.md) summarises it.
 
 A composite pattern is one whose scenario steps run other patterns' flows, its participating patterns. The constructs are borrowed rather than invented: a participation step is BPMN 2.0.2's call activity, a scenario's declared start and finish are its start and end events (UML 2.5.1 ports on the pattern's boundary), a role binding is UML 2.5.1's collaboration use with its role bindings, and each participating pattern's region on the diagram is that collaboration use drawn as a dashed outline. In a sequence diagram the same step is an InteractionUse, a `ref` fragment.
 
-Add a `Uses` column to the step table and, on a participation step, name the participating pattern's id and scenario key, `PAT-905 S1`, or write `TBD <name>` for an open participating pattern, not yet written. Trailing text after the key is prose and ignored, except a parenthesised group of `id=id` pairs directly after the key, which is the role binding: participating pattern's box on the left, this pattern's box on the right.
+Add a `Uses` column to the step table and, on a participation step, name the participating pattern's id and scenario key, `PAT-905 S1`, or write `TBD <name>` for an open participating pattern, not yet written. Trailing text after the key is prose and ignored, except a parenthesised group of `id=id` pairs directly after the key, which is the role binding: participating pattern's box on the left, this pattern's box on the right. Either side may be a namespaced id from another catalogue, `02=ent:ABB-EII-001`.
 
 | Step | Actor | Target | Action | Interface | Uses |
 |---:|---|---|---|---|---|
