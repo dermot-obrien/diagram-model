@@ -15,8 +15,15 @@ bands, legends, annotations and swimlanes that the model has no place for. Anyth
 without a recognised identifier is left exactly as it was.
 
 Scenario overlays are the exception: they are derived from the steps table, so they are
-regenerated wholesale. Hand edits to an overlay layer will not survive, which is the
-correct trade for contiguity and endpoint agreement holding by construction.
+regenerated wholesale. Hand edits to an overlay will not survive, which is the correct
+trade for contiguity and endpoint agreement holding by construction; a step whose
+endpoints are unchanged still keeps the routing and badge position the author gave it.
+
+Sync rebuilds only what it derives, and only the layers it owns: each scenario's
+`lyr-<key>`, the Participating patterns layer, and the Controls, Risks and Delivery
+layers. An owned layer that survives keeps its place, name and visibility, and one is
+removed only when nothing an author put there is left on it. Every other layer, whatever
+its id, is the author's and is left exactly as it was, with its children.
 """
 from __future__ import annotations
 
@@ -630,8 +637,8 @@ def sync(doc, path, cfg, prune=False, dry_run=False, adopt=False) -> list:
     # -------------------------------------------------------- scenario overlays
     # Derived, so replaced rather than reconciled; but a step whose endpoints are unchanged
     # keeps the routing and badge position it had, so an author can arrange a walkthrough.
-    existing_layers = {el.get("value", ""): el.get("id") for el in layers}
-    removed = 0
+    # Only the scenarios' own layers are sync's: any other layer, even one whose id starts
+    # `lyr-`, is the author's and keeps its place, name, visibility and children.
     previous_overlay = {}
     for el in list(root):
         obj, mx = _obj_of(el)
@@ -641,15 +648,15 @@ def sync(doc, path, cfg, prune=False, dry_run=False, adopt=False) -> list:
             previous_overlay[el.get("id") or ""] = (obj, mx)
             if not dry_run:
                 root.remove(el)
-            removed += 1
-    for el in list(root):
-        if el.tag == "mxCell" and el.get("parent") == "0" and str(el.get("id")).startswith("lyr-"):
-            if not dry_run:
-                root.remove(el)
+    changes += _retire_scenario_layers(root, doc, previous_overlay, dry_run)
 
     for sc in doc.scenarios:
         if _overlay_signature(sc, previous_overlay) != _wanted_signature(sc):
             changes.append(Change("rebuild", "scen", sc.key, f"{len(sc.steps)} step(s)"))
+        name = f"{sc.key} {sc.name}".strip()
+        lyr = _top_layer(root, f"lyr-{sc.key}")
+        if lyr is not None and lyr.get("value") != name:
+            changes.append(Change("update", "scen", sc.key, f"layer name -> {name}"))
         if dry_run:
             continue
         if composite:
@@ -658,11 +665,13 @@ def sync(doc, path, cfg, prune=False, dry_run=False, adopt=False) -> list:
                 obj, mx = _obj_of(el)
                 if obj is not None and obj.get("boundary_port") and mx is not None:
                     cell_of.setdefault(obj.get("boundary_port"), _cell_id(obj, mx))
-        lyr = ET.SubElement(root, "mxCell")
-        lyr.set("id", f"lyr-{sc.key}")
-        lyr.set("value", f"{sc.key} {sc.name}".strip())
-        lyr.set("parent", "0")
-        lyr.set("visible", "0")
+        if lyr is None:
+            lyr = ET.SubElement(root, "mxCell")
+            lyr.set("id", f"lyr-{sc.key}")
+            lyr.set("parent", "0")
+            lyr.set("visible", "0")
+        # An existing layer is kept where it is, shown or hidden as the author left it.
+        lyr.set("value", name)
         _append_overlay(root, sc, cfg, drawn_nodes, wanted, f"lyr-{sc.key}", cell_of,
                         previous=previous_overlay, composite=composite)
 
@@ -1168,7 +1177,8 @@ def absolute_boxes(root) -> dict:
 
 def _sync_regions(root, doc, cfg, layers, cell_of, dry_run) -> list:
     """Replace the participating patterns' regions with ones computed from the boxes'
-    current positions, and drop the layer when nothing is composed."""
+    current positions, and drop the layer when nothing is composed and nothing else is on
+    it. The layer itself is kept where it is, shown or hidden as the author left it."""
     changes = []
     had = {}
     for el in list(root):
@@ -1183,25 +1193,44 @@ def _sync_regions(root, doc, cfg, layers, cell_of, dry_run) -> list:
     for a in areas:
         changes.append(Change("rebuild", "region", a["participant"],
                               f"{a['w']}x{a['h']} at {a['x']},{a['y']}"))
+    found = [el for el in root if el.tag == "mxCell" and (el.get("id") == REGIONS_LAYER_ID
+             or (el.get("parent") == "0" and el.get("value") == REGIONS_LAYER))]
+    # The first is kept while there are regions; any other goes, unless an author has put
+    # something of their own on it.
+    lyr = next((el for el in found if el.get("id") == REGIONS_LAYER_ID), found[0]) \
+        if found and areas else None
+    gone = []
+    for el in found:
+        if el is lyr:
+            continue
+        others = _layer_children(root, el.get("id"), skip=lambda a: bool(a.get("participant")))
+        if others:
+            changes.append(Change("skip", "layer", REGIONS_LAYER,
+                                  f"holds {others} other cell(s), so it stays"))
+        else:
+            gone.append(el)
+            if not areas:
+                changes.append(Change("remove", "layer", REGIONS_LAYER, "nothing is composed"))
     if dry_run:
         return changes
     for el in had.values():
         root.remove(el)
-    for el in list(root):
-        if el.tag == "mxCell" and (el.get("id") == REGIONS_LAYER_ID
-                                   or (el.get("parent") == "0" and el.get("value") == REGIONS_LAYER)):
-            root.remove(el)
+    for el in gone:
+        root.remove(el)
     if not areas:
         return changes
-    # The layer sits just above the structure, below the scenario overlays.
-    base = next((el for el in root if el.tag == "mxCell" and el.get("parent") == "0"
-                 and el.get("id") != "0"), None)
-    lyr = ET.Element("mxCell")
-    lyr.set("id", REGIONS_LAYER_ID)
-    lyr.set("value", REGIONS_LAYER)
-    lyr.set("parent", "0")
-    idx = list(root).index(base) + 1 if base is not None else len(root)
-    root.insert(idx, lyr)
+    if lyr is None:
+        # A new layer sits just above the structure, below the scenario overlays.
+        base = next((el for el in root if el.tag == "mxCell" and el.get("parent") == "0"
+                     and el.get("id") != "0"), None)
+        lyr = ET.Element("mxCell")
+        lyr.set("id", REGIONS_LAYER_ID)
+        lyr.set("value", REGIONS_LAYER)
+        lyr.set("parent", "0")
+        idx = list(root).index(base) + 1 if base is not None else len(root)
+        root.insert(idx, lyr)
+    elif lyr.get("id") != REGIONS_LAYER_ID:
+        _rename_cell(root, lyr.get("id"), REGIONS_LAYER_ID)
     style = cfg.style.get("region", REGION_STYLE)
     for a in areas:
         obj = ET.SubElement(root, "object")
@@ -1401,6 +1430,51 @@ def _sync_controls(root, doc, cfg, cell_of, page_dir, dry_run, spec=None) -> lis
                    for el in root):
             root.remove(layer)
             changes.append(Change("remove", "layer", spec.layer, f"no {spec.kind}s are applied"))
+    return changes
+
+
+def _top_layer(root, lid):
+    """The layer (a top-level mxCell) with id `lid`, or None."""
+    return next((el for el in root if el.tag == "mxCell" and el.get("parent") == "0"
+                 and el.get("id") == lid), None)
+
+
+def _layer_children(root, lid, skip=lambda attrs: False) -> int:
+    """How many cells sit directly on layer `lid`, not counting those `skip` accepts."""
+    n = 0
+    for el in root:
+        obj, mx = _obj_of(el)
+        if mx is not None and mx.get("parent") == lid and not skip(_attrs_of(obj, mx)):
+            n += 1
+    return n
+
+
+def _retire_scenario_layers(root, doc, previous, dry_run) -> list:
+    """Remove the layer of each scenario the document no longer has.
+
+    A layer is a scenario's when its id is `lyr-<key>` and either the overlay cells on the
+    diagram carry that key or the layer is named as sync names one, `<key> <name>`. Every
+    other layer is left alone, whatever its id. A retired layer that still holds cells
+    that are not overlay cells is kept, so nothing an author drew loses its parent."""
+    keep = {sc.key for sc in doc.scenarios}
+    keys = {_attrs_of(obj, mx).get("scenario") for obj, mx in previous.values()}
+    changes = []
+    for el in list(root):
+        lid = str(el.get("id") or "")
+        if el.tag != "mxCell" or el.get("parent") != "0" or not lid.startswith("lyr-"):
+            continue
+        key = lid[len("lyr-"):]
+        name = el.get("value") or ""
+        if key in keep or not (key in keys or name == key or name.startswith(key + " ")):
+            continue
+        others = _layer_children(root, lid, skip=lambda a: bool(a.get("scenario")))
+        if others:
+            changes.append(Change("skip", "scen", key, f"no longer in the document; its layer "
+                                                       f"holds {others} other cell(s), so it stays"))
+            continue
+        changes.append(Change("remove", "scen", key, "no longer in the document; layer removed"))
+        if not dry_run:
+            root.remove(el)
     return changes
 
 

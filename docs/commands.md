@@ -108,7 +108,9 @@ model sync [--config CONFIG] [--prune] [--dry-run] [--adopt] [--json] doc drawio
 | `--adopt` | Tag unidentified shapes whose label matches a row, instead of adding new ones |
 | `--json` | The changes as JSON |
 
-Prints one line per change, `action kind id detail`, where action is `add`, `update`, `rewire`, `remove`, `orphan`, `rebuild`, `adopt` or `ambig`, then `N changed in <file>` (`would change` with `--dry-run`).
+Prints one line per change, `action kind id detail`, where action is `add`, `update`, `rewire`, `remove`, `orphan`, `rebuild`, `adopt`, `ambig` or `skip`, then `N changed in <file>` (`would change` with `--dry-run`).
+
+`sync` rebuilds only what it derives from the document, on the layers it owns: each scenario's `lyr-<key>` layer, the `Participating patterns` layer, and the Controls, Risks and Delivery layers. Those layers keep their place, name and visibility. A scenario dropped from the document loses its layer (`remove scen`), unless something an author drew is still on it (`skip scen`). Every other layer, whatever its id, is left as it was, with everything on it.
 
 ## rename
 

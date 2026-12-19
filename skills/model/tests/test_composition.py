@@ -758,9 +758,9 @@ class BindingTests(Base):
                              [("02", "ABB-011"), ("04", "ABB-024")]))
 
     def test_a_binding_may_name_a_namespaced_id(self):
-        v = markdown.parse_uses("PAT-005 S1 (02=ent:ABB-EII-001, 04=ABB-024)", self.cfg())
+        v = markdown.parse_uses("PAT-005 S1 (02=ext:ABB-007, 04=ABB-024)", self.cfg())
         self.assertEqual(v[1], "ref")
-        self.assertEqual(v[5], [("02", "ent:ABB-EII-001"), ("04", "ABB-024")])
+        self.assertEqual(v[5], [("02", "ext:ABB-007"), ("04", "ABB-024")])
 
     def test_other_parenthesised_text_is_prose(self):
         self.assertEqual(markdown.parse_uses("PAT-005 S1 (see the note)", self.cfg())[1:],

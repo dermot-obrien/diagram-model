@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from .schema import slug
 
-# Not `lyr-…`: sync treats every layer with that prefix as a scenario overlay it rebuilds.
+# Not `lyr-…`, the prefix of the scenario layers sync generates.
 LAYER_ID = "controls-layer"
 BADGE_H = 22
 BADGE_GAP = 4
